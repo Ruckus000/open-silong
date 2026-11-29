@@ -2,8 +2,8 @@
  *
  *  Format: `enc:v1:<base64url(iv)>:<base64url(ciphertext+tag)>`
  *  Anything not starting with `enc:v1:` is treated as plaintext (legacy
- *  rows written before encryption shipped, OR runtime without
- *  `AI_KEY_ENCRYPTION_SECRET` set).
+ *  rows written before encryption shipped). New writes require
+ *  `AI_KEY_ENCRYPTION_SECRET` (wrathnote: P3).
  *
  *  Key derivation: SHA-256 of the env secret → 32-byte AES key. PBKDF2
  *  would be overkill — the env secret is already high-entropy (admin
@@ -37,13 +37,18 @@ function b64uDecode(s: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-/** Encrypts plaintext into the envelope. When no env secret is set, returns
- *  the input unchanged (plaintext-at-rest) so unconfigured deployments
- *  keep working. Empty input passes through unchanged. */
+/** Encrypts plaintext into the envelope. Throws when no usable env secret is
+ *  set — never stores a key in plain text. Empty input passes through
+ *  unchanged. */
 export async function encryptApiKey(plain: string): Promise<string> {
   if (!plain) return plain;
   const secret = envSecret();
-  if (!secret) return plain;
+  // wrathnote: P3 — refuse plaintext-at-rest instead of silently degrading.
+  if (!secret) {
+    throw new Error(
+      "AI_KEY_ENCRYPTION_SECRET is not set (or shorter than 16 chars) — refusing to store an AI key in plain text.",
+    );
+  }
   const key = await deriveKey(secret);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cipher = await crypto.subtle.encrypt(

@@ -34,7 +34,8 @@ export function SetupClient() {
     try {
       await claim();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Klaim gagal — coba lagi.");
+      // wrathnote: translated to English (P5)
+      setError(e instanceof Error ? e.message : "Claim failed — try again.");
     } finally {
       setClaiming(false);
     }
@@ -47,11 +48,11 @@ export function SetupClient() {
       const res = await seedAll({});
       setSeedNote(
         res.alreadySeeded
-          ? `Galeri template di-sync ulang (${res.gallery.updated} template).`
-          : `${res.gallery.inserted} template + workspace contoh (${res.showcase?.insertedPages ?? 0} halaman, ${res.showcase?.insertedDatabases ?? 0} database) terpasang.`,
+          ? `Template gallery re-synced (${res.gallery.updated} templates).`
+          : `${res.gallery.inserted} templates + sample workspace (${res.showcase?.insertedPages ?? 0} pages, ${res.showcase?.insertedDatabases ?? 0} databases) installed.`,
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Seed gagal — coba lagi.");
+      setError(e instanceof Error ? e.message : "Seed failed — try again.");
     } finally {
       setSeeding(false);
     }
@@ -65,75 +66,76 @@ export function SetupClient() {
     <div className="space-y-6">
       {setupStatus?.authReady === false && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm">
-          <p className="font-medium">Kunci login belum terpasang</p>
+          <p className="font-medium">Sign-in keys aren&apos;t installed</p>
           <p className="mt-1 text-muted-foreground">
-            Deploy key kamu tidak punya izin menulis env Convex
-            (<code>WriteEnvironmentVariables</code>) — pendaftaran akan gagal
-            sampai ini dibereskan:
+            Your deploy key has no permission to write Convex env
+            (<code>WriteEnvironmentVariables</code>) — sign-in will fail
+            until this is fixed:
           </p>
           <ol className="mt-2 list-decimal space-y-1 pl-4 text-muted-foreground">
             <li>
               <a className="underline" href="https://dashboard.convex.dev" target="_blank" rel="noreferrer">dashboard.convex.dev</a>{" "}
-              → project kamu → <b>Production</b> → Settings → Deploy Keys →
-              generate key dengan capability <b>deploy + env:view + env:write</b>{" "}
-              (atau full access), pakai akun admin team.
+              → your project → <b>Production</b> → Settings → Deploy Keys →
+              generate a key with the capabilities <b>deploy + env:view + env:write</b>{" "}
+              (or full access), using a team admin account.
             </li>
-            <li>Vercel → Settings → Environment Variables → ganti <b>CONVEX_DEPLOY_KEY</b>.</li>
-            <li><b>Redeploy</b> — kunci login dibuat otomatis saat build.</li>
+            <li>Vercel → Settings → Environment Variables → replace <b>CONVEX_DEPLOY_KEY</b>.</li>
+            <li><b>Redeploy</b> — sign-in keys are generated automatically during the build.</li>
           </ol>
         </div>
       )}
       <ol className="space-y-4">
-        <Step done={step1Done} title="1. Buat akun">
+        {/* wrathnote: sign-in is Google-only on this instance (no email/password sign-up) */}
+        <Step done={step1Done} title="1. Sign in">
           <p className="text-sm text-muted-foreground">
-            Daftar dengan email + password (atau Google bila dikonfigurasi).
+            Sign in with Google, using an email on this instance&apos;s allowlist.
           </p>
           {!step1Done && (
             <Button asChild size="sm" className="mt-1 gap-2">
-              <Link href="/auth"><UserPlus className="size-4" /> Daftar / Masuk</Link>
+              <Link href="/auth"><UserPlus className="size-4" /> Sign in with Google</Link>
             </Button>
           )}
         </Step>
 
-        <Step done={step2Done} title="2. Klaim jadi pemilik">
+        <Step done={step2Done} title="2. Claim ownership">
           <p className="text-sm text-muted-foreground">
-            Pengunjung pertama jadi superadmin — kontrol penuh workspace ini.
+            The first person to claim becomes superadmin — full control of this workspace.
           </p>
           {signedIn && claimableSuperAdmin && (
             <Button size="sm" onClick={onClaim} disabled={claiming} className="mt-1 gap-2">
               <Crown className="size-4" />
-              {claiming ? "Mengklaim…" : "Klaim sekarang"}
+              {claiming ? "Claiming…" : "Claim now"}
             </Button>
           )}
           {claimedByOther && (
             <p className="text-sm text-amber-600">
-              Workspace ini sudah ada pemiliknya — minta akses dari superadmin.
+              This workspace already has an owner — ask the superadmin for access.
             </p>
           )}
         </Step>
 
-        <Step done={step3Done} title="3. Isi data contoh">
+        <Step done={step3Done} title="3. Load sample data">
           <p className="text-sm text-muted-foreground">
-            Galeri 26+ template (CRM, sprint, budget, …) + workspace contoh
-            lengkap — halaman, database, semua tipe view. Sekali klik.
+            A gallery of 26+ templates (CRM, sprint, budget, …) + a complete
+            sample workspace — pages, databases, every view type. One click.
           </p>
           {step2Done && !step3Done && (
             <Button size="sm" onClick={onSeed} disabled={seeding} className="mt-1 gap-2">
               <Database className="size-4" />
-              {seeding ? "Mengisi data…" : "Isi data contoh"}
+              {seeding ? "Loading data…" : "Load sample data"}
             </Button>
           )}
           {!step2Done && !step3Done && (
             <p className="text-xs text-muted-foreground">
-              Klaim kepemilikan dulu — hanya pemilik/admin yang bisa seed.
+              Claim ownership first — only the owner/admin can seed.
             </p>
           )}
           {seedNote && <p className="text-sm text-green-600">{seedNote}</p>}
         </Step>
 
-        <Step done={step2Done && step3Done} title="4. Masuk workspace">
+        <Step done={step2Done && step3Done} title="4. Open the workspace">
           <p className="text-sm text-muted-foreground">
-            Block editor, database, sharing — semua siap dipakai.
+            Block editor, databases, sharing — all ready to use.
           </p>
         </Step>
       </ol>
@@ -144,11 +146,11 @@ export function SetupClient() {
           className="gap-2"
           onClick={() => router.push(step2Done ? "/dashboard/admin" : "/dashboard")}
         >
-          <Rocket className="size-4" /> Buka workspace
+          <Rocket className="size-4" /> Open workspace
         </Button>
         {!signedIn && (
           <Button asChild variant="ghost" className="gap-2">
-            <Link href="/auth"><LogIn className="size-4" /> Sudah punya akun</Link>
+            <Link href="/auth"><LogIn className="size-4" /> I already have an account</Link>
           </Button>
         )}
       </div>

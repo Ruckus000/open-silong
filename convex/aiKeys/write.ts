@@ -1,12 +1,15 @@
 /** Mutations called by the BYOK key actions. Split out because Convex
  *  actions cannot call `ctx.db.*` directly — they must hop through
- *  a mutation. Authz lives HERE (workspace-admin check for shared
+ *  a mutation. Authz lives HERE (superadmin-and-member check for shared
  *  keys; owner-only for edits/deletes). */
 
 import { v } from "convex/values";
-import { mutation, type MutationCtx } from "../_generated/server";
+// wrathnote: P3 — insertNew/upsertExisting are internal (only save.ts calls them).
+import { internalMutation, mutation, type MutationCtx } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
+// wrathnote: P3 — shared-key writes are gated on the instance superadmin role.
+import { ensureUserProfile } from "../_shared/auth";
 
 const providerValidator = v.union(
   v.literal("openai"), v.literal("anthropic"), v.literal("google"),
@@ -24,26 +27,40 @@ async function assertCanWriteWorkspaceKey(
   userId: Id<"users">,
   workspaceId: Id<"workspaces">,
 ): Promise<void> {
-  // Only workspace owner OR explicit "owner"/"admin" role member can
-  // create / edit a workspace-scoped key. Members can USE (resolver
-  // does NOT gate read), but only admins manage.
+  // A shared key is used by every member without a key of their own, so
+  // its writer decides where their prompts go. Members can USE (resolver
+  // does NOT gate read); only a superadmin who is also the workspace
+  // owner or a non-viewer member manages.
   const ws = await ctx.db.get(workspaceId);
   if (!ws) throw new Error("Workspace not found");
-  if (ws.ownerId === userId || ws.userId === userId) return;
-  const member = await ctx.db
-    .query("workspaceMembers")
-    .withIndex("by_user_workspace", (q) =>
-      q.eq("userId", userId).eq("workspaceId", workspaceId))
-    .first();
-  if (!member) throw new Error("Not a member of this workspace");
-  // workspaceMembers.role union is owner | editor | viewer. Editors
-  // can manage shared keys; viewers cannot.
-  if (member.role === "viewer") {
-    throw new Error("Workspace editor or owner required to manage shared AI keys");
+  // wrathnote: P3 — owner no longer returns early; the superadmin check below applies to everyone.
+  if (ws.ownerId !== userId && ws.userId !== userId) {
+    const member = await ctx.db
+      .query("workspaceMembers")
+      .withIndex("by_user_workspace", (q) =>
+        q.eq("userId", userId).eq("workspaceId", workspaceId))
+      .first();
+    if (!member) throw new Error("Not a member of this workspace");
+    // workspaceMembers.role union is owner | editor | viewer. Viewers
+    // cannot manage shared keys.
+    if (member.role === "viewer") {
+      throw new Error("Workspace editor or owner required to manage shared AI keys");
+    }
+  }
+  // wrathnote: P3 — membership alone is not enough: only the instance superadmin manages shared keys.
+  const profile = await ensureUserProfile(ctx, userId);
+  if (profile.role !== "superadmin") {
+    throw new Error("Only the instance superadmin can manage shared AI keys");
   }
 }
 
-export const insertNew = mutation({
+// wrathnote: P3 — a shared key with a custom endpoint would send every teammate's prompts there.
+function assertNoSharedEndpoint(endpoint: string | undefined): void {
+  if (endpoint?.trim()) throw new Error("Shared AI keys cannot set a custom endpoint");
+}
+
+// wrathnote: P3 — internal so no client can call it directly and skip `save`.
+export const insertNew = internalMutation({
   args: {
     ownerUserId: v.id("users"),
     scope: v.union(v.literal("personal"), v.literal("workspace")),
@@ -58,10 +75,12 @@ export const insertNew = mutation({
     now: v.number(),
   },
   handler: async (ctx, args) => {
+    // wrathnote: P3 — auth propagates from the calling `save` action, so this still binds.
     const me = await getAuthUserId(ctx);
     if (!me || me !== args.ownerUserId) throw new Error("Auth mismatch");
     if (args.scope === "workspace") {
       if (!args.workspaceId) throw new Error("workspaceId required");
+      assertNoSharedEndpoint(args.endpoint); // wrathnote: P3 — no shared endpoints
       await assertCanWriteWorkspaceKey(ctx, me, args.workspaceId);
     }
     return await ctx.db.insert("aiUserKeys", {
@@ -81,7 +100,8 @@ export const insertNew = mutation({
   },
 });
 
-export const upsertExisting = mutation({
+// wrathnote: P3 — internal so no client can call it directly and skip `save`.
+export const upsertExisting = internalMutation({
   args: {
     id: v.id("aiUserKeys"),
     encryptedKey: v.string(),
@@ -104,6 +124,7 @@ export const upsertExisting = mutation({
     if (row.ownerUserId !== me) throw new Error("Not your key");
     if (args.scope === "workspace") {
       if (!args.workspaceId) throw new Error("workspaceId required");
+      assertNoSharedEndpoint(args.endpoint); // wrathnote: P3 — no shared endpoints
       await assertCanWriteWorkspaceKey(ctx, me, args.workspaceId);
     }
     await ctx.db.patch(args.id, {

@@ -122,8 +122,9 @@ export function ResponsiveDialogContent({
       className={cn("max-h-[92dvh]", drawerClassName)}
       {...(props as React.ComponentProps<typeof DrawerContent>)}
     >
+      {/* wrathnote: translated to English (P5) */}
       <DrawerClose
-        aria-label="Tutup"
+        aria-label="Close"
         className="absolute right-2 top-2 z-10 inline-flex h-11 w-11 items-center justify-center rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
       >
         <X className="h-4 w-4" />

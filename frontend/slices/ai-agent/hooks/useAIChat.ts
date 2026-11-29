@@ -181,6 +181,7 @@ export function useAIChat(activeContext?: ActiveContext) {
         ? { ...activeContext, activePageId: lastCreatedPageId, activePageTitle: undefined }
         : activeContext;
       const recentActionsNote = appliedNotes.length
+        // wrathnote: id-ok users type these Indonesian phrases
         ? `<RECENT_ACTIONS>\n${appliedNotes.join("\n")}\n</RECENT_ACTIONS>\n\nWhen the user references "this page", "halaman ini", "isi", or "tambahkan":\n- If RECENT_ACTIONS contains a successful pages.create, use THAT pageId as the target — NOT activePageId. The URL hasn't navigated to the new page yet.\n- Otherwise fall back to activePageId from USER_CONTEXT.\nAlways reuse ids from RECENT_ACTIONS instead of re-creating.`
         : "";
       const systemParts = [currentAgent.systemPrompt, recentActionsNote, built.system].filter(Boolean);

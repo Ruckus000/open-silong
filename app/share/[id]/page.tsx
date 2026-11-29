@@ -1,3 +1,4 @@
+// wrathnote: rebrand Silong -> WrathNote (P4)
 import { cache } from "react";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
@@ -25,10 +26,10 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const title = page.title || "Untitled";
   return {
     title,
-    description: `${page.icon ?? "📄"} ${title} — shared on Silong`,
+    description: `${page.icon ?? "📄"} ${title} — shared on WrathNote`,
     openGraph: {
       title,
-      description: `Shared on Silong`,
+      description: `Shared on WrathNote`,
       type: "article",
     },
     twitter: { card: "summary_large_image", title },

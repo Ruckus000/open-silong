@@ -18,17 +18,22 @@ describe("isEncryptedApiKey", () => {
   });
 });
 
-describe("without a usable secret (plaintext-at-rest)", () => {
-  it("passes plaintext through unchanged when no secret is set", async () => {
+// wrathnote: P3 — encryption is required; no silent plaintext-at-rest.
+describe("without a usable secret (refuses to store plaintext)", () => {
+  it("rejects encrypting when no secret is set", async () => {
     delete process.env[ENV];
-    expect(await encryptApiKey("sk-plain")).toBe("sk-plain");
-    expect(await decryptApiKey("sk-plain")).toBe("sk-plain");
+    await expect(encryptApiKey("sk-plain")).rejects.toThrow(/AI_KEY_ENCRYPTION_SECRET/);
     expect(await encryptApiKey("")).toBe("");
   });
 
-  it("treats a too-short secret (<16 chars) as no secret", async () => {
+  it("rejects encrypting with a too-short secret (<16 chars)", async () => {
     process.env[ENV] = "short";
-    expect(await encryptApiKey("sk-plain")).toBe("sk-plain");
+    await expect(encryptApiKey("sk-plain")).rejects.toThrow(/AI_KEY_ENCRYPTION_SECRET/);
+  });
+
+  it("still reads legacy plaintext rows unchanged", async () => {
+    delete process.env[ENV];
+    expect(await decryptApiKey("sk-plain")).toBe("sk-plain");
   });
 });
 

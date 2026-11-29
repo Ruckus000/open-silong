@@ -1,0 +1,32 @@
+# wrathnote: P6 merge gate — fails when untranslated Indonesian text lands in
+# UI/backend strings (e.g. reintroduced by an upstream sync). The job has no
+# `name:` on purpose, so its status-check context is exactly `english`, which
+# branch protection on `main` requires.
+name: English text
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  english:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: English check
+        run: node scripts/wrathnote-check-english.mjs

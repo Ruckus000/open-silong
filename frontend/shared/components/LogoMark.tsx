@@ -1,4 +1,5 @@
-/** Open Silong brand mark — the connected-nodes glyph (same geometry as
+// wrathnote: rebrand Silong -> WrathNote (P4)
+/** WrathNote brand mark — the connected-nodes glyph (same geometry as
  *  `public/logo-mark-*.svg` and the favicon), drawn in `currentColor` so it
  *  adapts to the surrounding text colour / theme. Layout only via `className`
  *  (size it with `size-*`); colour comes from the parent's text colour. */

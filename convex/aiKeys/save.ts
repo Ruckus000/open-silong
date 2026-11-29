@@ -1,10 +1,12 @@
 /** Save a BYOK AI key. Plaintext key arrives in the action arg,
  *  is encrypted via the existing `aiCrypto` envelope, and persisted.
- *  Workspace-scoped keys require workspace admin membership. */
+ *  Workspace-scoped keys require the instance superadmin, who must also be
+ *  a workspace member, and may not set a custom endpoint (wrathnote: P3). */
 
 import { v } from "convex/values";
 import { action } from "../_generated/server";
-import { api } from "../_generated/api";
+// wrathnote: P3 — the write mutations are internal; call them via `internal`.
+import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { encryptApiKey } from "../_shared/aiCrypto";
@@ -44,10 +46,12 @@ export const save = action({
     enabledModels: v.array(modelValidator),
     preferOwn: v.boolean(),
   },
-  // Explicit return type: the handler calls `api.aiKeys.write.*`, so its
-  // inferred type would depend on `api`, which depends on this module's
-  // exported `save` — a self-reference cycle tsc resolves to `any` (TS7022/
-  // 7023) and poisons the whole `api`/`internal` graph. Annotating breaks it.
+  // wrathnote: P3 — comment updated for `internal`.
+  // Explicit return type: the handler calls `internal.aiKeys.write.*`, so its
+  // inferred type would depend on the generated `api`/`internal` graph, which
+  // includes this module's exported `save` — a self-reference cycle tsc
+  // resolves to `any` (TS7022/7023) and poisons the whole graph. Annotating
+  // breaks it.
   handler: async (ctx, args): Promise<{ id: Id<"aiUserKeys">; last4: string }> => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Not signed in");
@@ -63,7 +67,7 @@ export const save = action({
 
     if (args.id) {
       // Update path — confirm ownership before mutating.
-      await ctx.runMutation(api.aiKeys.write.upsertExisting, {
+      await ctx.runMutation(internal.aiKeys.write.upsertExisting, {
         id: args.id,
         encryptedKey,
         last4: tail,
@@ -81,7 +85,7 @@ export const save = action({
     }
 
     // Create path
-    const id = await ctx.runMutation(api.aiKeys.write.insertNew, {
+    const id = await ctx.runMutation(internal.aiKeys.write.insertNew, {
       ownerUserId: userId,
       scope: args.scope,
       workspaceId: args.workspaceId,

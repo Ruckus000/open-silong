@@ -1,3 +1,4 @@
+// wrathnote: rebrand Silong -> WrathNote (P4)
 "use client";
 
 import { useState } from "react";
@@ -65,7 +66,7 @@ export function BackupSection() {
     };
     const stamp = new Date().toISOString().slice(0, 10);
     downloadFile(
-      `silong-backup-${stamp}.json`,
+      `wrathnote-backup-${stamp}.json`,
       JSON.stringify(payload, null, 2),
       "application/json",
     );

@@ -1,8 +1,20 @@
 import { mutation } from "../_generated/server";
 import { v } from "convex/values";
-import { requireAdmin } from "../_shared/auth";
+// wrathnote: P3 — global AI settings are superadmin-only (ensureUserProfile role check).
+import { ensureUserProfile, requireAdmin, requireAuth } from "../_shared/auth";
 import { AI_PROVIDERS } from "../_shared/aiProviders";
 import { encryptApiKey } from "../_shared/aiCrypto";
+import type { MutationCtx } from "../_generated/server";
+
+// wrathnote: P3 — the global row's baseUrl + key serve every non-BYOK user, so
+// only the instance superadmin (not any `admin`) may set or clear it.
+async function requireSuperadmin(ctx: MutationCtx) {
+  const userId = await requireAuth(ctx);
+  if ((await ensureUserProfile(ctx, userId)).role !== "superadmin") {
+    throw new Error("Only the instance superadmin can change global AI settings");
+  }
+  return userId;
+}
 
 /** Admin — upsert the singleton global AI config row. When `apiKey` is
  *  empty the existing key is preserved (so admin can update model/provider
@@ -17,7 +29,7 @@ export const setGlobalAISettings = mutation({
     enabled: v.boolean(),
   },
   handler: async (ctx, args) => {
-    const adminId = await requireAdmin(ctx);
+    const adminId = await requireSuperadmin(ctx); // wrathnote: P3 — superadmin-only
 
     const spec = AI_PROVIDERS[args.provider];
     if (!spec) throw new Error(`Unknown provider: ${args.provider}`);
@@ -65,7 +77,7 @@ export const setGlobalAISettings = mutation({
 export const clearGlobalAISettings = mutation({
   args: {},
   handler: async (ctx) => {
-    await requireAdmin(ctx);
+    await requireSuperadmin(ctx); // wrathnote: P3 — superadmin-only
     const existing = await ctx.db.query("globalAISettings").first();
     if (existing) await ctx.db.delete(existing._id);
   },

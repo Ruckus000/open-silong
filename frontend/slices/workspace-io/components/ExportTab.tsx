@@ -1,3 +1,4 @@
+// wrathnote: rebrand Silong -> WrathNote (P4)
 "use client";
 
 import { useMemo, useState } from "react";
@@ -163,7 +164,7 @@ export function ExportTab({ preselectPageId }: { preselectPageId?: string }) {
                   : "bg-card text-muted-foreground",
               )}
             >
-              {f === "json" ? "JSON (Silong native)" : "ZIP (Notion-compatible)"}
+              {f === "json" ? "JSON (WrathNote native)" : "ZIP (Notion-compatible)"}
             </Button>
           ))}
         </div>

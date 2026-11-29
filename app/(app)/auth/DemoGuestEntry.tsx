@@ -38,13 +38,14 @@ export function DemoGuestEntry() {
           void signIn("anonymous").catch(() => setBusy(false));
         }}
       >
+        {/* wrathnote: translated to English (P5) */}
         <Sparkles className="size-4" />
-        {busy ? "Menyiapkan workspace…" : "Coba demo tanpa daftar"}
+        {busy ? "Preparing workspace…" : "Try the demo without signing up"}
       </Button>
       <div className="flex items-center gap-3">
         <div className="h-px flex-1 bg-border" />
         <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-          atau masuk
+          or sign in
         </span>
         <div className="h-px flex-1 bg-border" />
       </div>

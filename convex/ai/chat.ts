@@ -1,3 +1,4 @@
+// wrathnote: rebrand Silong -> WrathNote (P4)
 "use node";
 
 import { action, type ActionCtx } from "../_generated/server";
@@ -239,7 +240,7 @@ export const complete = action({
     const cfg = await resolveAI(ctx, model);
     const cap = Math.min(maxTokens ?? 2048, MAX_TOKENS_HARD_CAP);
 
-    const baseSystem = system ?? "You are Silong, a calm and concise assistant inside a Notion-like notes workspace. You can call tools to read AND write the user's pages: list/search, read content, append markdown, create pages, rename, set icon. Prefer pages_search over pages_list when the user names a topic. Reply in markdown. Be direct and helpful.";
+    const baseSystem = system ?? "You are WrathNote, a calm and concise assistant inside a Notion-like notes workspace. You can call tools to read AND write the user's pages: list/search, read content, append markdown, create pages, rename, set icon. Prefer pages_search over pages_list when the user names a topic. Reply in markdown. Be direct and helpful.";
 
     let systemContent = baseSystem;
     if (context && (context.activePageId || context.userName || context.workspaceName)) {
@@ -250,6 +251,7 @@ export const complete = action({
       if (context.workspaceName) lines.push(`workspaceName: ${JSON.stringify(context.workspaceName)}`);
       lines.push("</USER_CONTEXT>");
       lines.push("");
+      // wrathnote: id-ok users type these Indonesian phrases
       lines.push("When the user says 'this page', 'current page', 'ini', 'halaman ini', 'di sini', use the activePageId from USER_CONTEXT directly — do NOT ask which page. For create-then-fill flows you can call pages_create then pass the returned pageId to pages_append_markdown in the SAME turn.");
       systemContent = `${baseSystem}\n\n${lines.join("\n")}`;
     }
@@ -458,7 +460,8 @@ export const complete = action({
     // If we queued any mutation proposals but the model didn't speak,
     // synthesize a brief confirmation so the user sees what's pending.
     if (proposals.length > 0 && !reply.trim()) {
-      reply = `Saya menyiapkan ${proposals.length} tindakan untuk persetujuan Anda — tinjau dan klik **Approve** di bawah.`;
+      // wrathnote: translated to English (P5)
+      reply = `I've prepared ${proposals.length} action(s) for your approval — review them and click **Approve** below.`;
     }
 
     return {

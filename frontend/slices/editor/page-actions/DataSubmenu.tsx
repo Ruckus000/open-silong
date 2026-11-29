@@ -1,3 +1,4 @@
+// wrathnote: rebrand Silong -> WrathNote (P4)
 /** "Data" row — opens a side-popout DropdownMenu (NOT inline accordion).
  *
  *  Lives inside the parent PageActionsMenu Popover. Standalone
@@ -81,7 +82,7 @@ export function DataSubmenu({ actions, close }: Props) {
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
-          Export — Silong-only
+          Export — WrathNote-only
         </DropdownMenuLabel>
         <DropdownMenuItem onClick={fire(actions.onExportJson)} className="gap-2 text-xs">
           <FileJson className="h-3.5 w-3.5 text-muted-foreground" />

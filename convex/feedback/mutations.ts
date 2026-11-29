@@ -22,10 +22,11 @@ export const createFeedback = mutation({
   handler: async (ctx, { kind, title, message, priority }) => {
     const userId = await requireAuth(ctx);
     const trimmed = message.trim();
-    if (!trimmed) throw new Error("Pesan kosong");
-    if (trimmed.length > 4000) throw new Error("Pesan terlalu panjang");
+    // wrathnote: user/MCP-facing messages translated to English (P5)
+    if (!trimmed) throw new Error("Message is empty");
+    if (trimmed.length > 4000) throw new Error("Message is too long");
     const cleanTitle = title?.trim();
-    if (cleanTitle && cleanTitle.length > 160) throw new Error("Judul terlalu panjang");
+    if (cleanTitle && cleanTitle.length > 160) throw new Error("Title is too long");
     const email = await actorEmail(ctx, userId);
     return await ctx.db.insert("feedbackEntries", {
       userId,
@@ -47,7 +48,7 @@ export const setStatus = mutation({
   handler: async (ctx, { id, status }) => {
     const actorId = await requireAdmin(ctx);
     const doc = await ctx.db.get(id);
-    if (!doc) throw new Error("Ticket tidak ditemukan");
+    if (!doc) throw new Error("Ticket not found");
     const terminal = status === "resolved" || status === "closed";
     await ctx.db.patch(id, {
       status,
@@ -70,9 +71,9 @@ export const replyToFeedback = mutation({
   handler: async (ctx, { id, reply, nextStatus }) => {
     const actorId = await requireAdmin(ctx);
     const doc = await ctx.db.get(id);
-    if (!doc) throw new Error("Ticket tidak ditemukan");
+    if (!doc) throw new Error("Ticket not found");
     const trimmed = reply.trim();
-    if (trimmed.length > 8000) throw new Error("Balasan terlalu panjang");
+    if (trimmed.length > 8000) throw new Error("Reply is too long");
     const patch: Record<string, unknown> = {
       adminReply: trimmed || undefined,
       repliedAt: trimmed ? Date.now() : undefined,

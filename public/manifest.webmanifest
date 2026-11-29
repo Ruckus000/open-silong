@@ -1,8 +1,8 @@
 {
   "id": "/?source=pwa",
-  "name": "Open Silong",
-  "short_name": "Silong",
-  "description": "A calm block-based workspace for notes, pages and databases.",
+  "name": "WrathNote",
+  "short_name": "WrathNote",
+  "description": "WrathNote — private team workspace",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",

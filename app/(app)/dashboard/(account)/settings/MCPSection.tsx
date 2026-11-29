@@ -1,3 +1,4 @@
+// wrathnote: rebrand Silong -> WrathNote (P4)
 "use client";
 
 import { useState } from "react";
@@ -44,20 +45,21 @@ const MCP = mcpUrl() ?? "(set NEXT_PUBLIC_CONVEX_URL to see your MCP endpoint)";
 type Field = { label: string; value: string; copyable: boolean; hint?: string };
 type Group = { title: string; fields: Field[] };
 
+// wrathnote: translated to English (P5)
 const CHATGPT_GROUPS: Group[] = [
   {
     title: "Connection",
     fields: [
       { label: "MCP Server URL", value: MCP, copyable: true },
-      { label: "Authentication", value: "OAuth", copyable: false, hint: "pilih dari dropdown" },
-      { label: "Registration method", value: "User-Defined OAuth Client", copyable: false, hint: "pilih dari dropdown" },
+      { label: "Authentication", value: "OAuth", copyable: false, hint: "pick from the dropdown" },
+      { label: "Registration method", value: "User-Defined OAuth Client", copyable: false, hint: "pick from the dropdown" },
     ],
   },
   {
     title: "OAuth Client",
     fields: [
-      { label: "OAuth Client ID", value: "chatgpt-silong", copyable: true, hint: "bebas — string apa pun" },
-      { label: "OAuth Client Secret", value: "(leave empty)", copyable: false, hint: "public client — kosongkan" },
+      { label: "OAuth Client ID", value: "chatgpt-silong", copyable: true, hint: "free-form — any string" },
+      { label: "OAuth Client Secret", value: "(leave empty)", copyable: false, hint: "public client — leave empty" },
       { label: "Token endpoint auth method", value: "none", copyable: false },
     ],
   },
@@ -73,8 +75,8 @@ const CHATGPT_GROUPS: Group[] = [
   {
     title: "Optional",
     fields: [
-      { label: "Registration URL", value: "(leave empty)", copyable: false, hint: "DCR tidak diadvertise" },
-      { label: "Scope", value: "(leave empty)", copyable: false, hint: "mcp.read mcp.write tersedia" },
+      { label: "Registration URL", value: "(leave empty)", copyable: false, hint: "DCR not advertised" },
+      { label: "Scope", value: "(leave empty)", copyable: false, hint: "mcp.read mcp.write available" },
     ],
   },
 ];
@@ -83,7 +85,7 @@ const CLAUDE_WEB_GROUPS: Group[] = [
   {
     title: "Custom Connector (claude.ai → Settings → Connectors)",
     fields: [
-      { label: "Name", value: "Silong", copyable: true },
+      { label: "Name", value: "WrathNote", copyable: true },
       { label: "Remote MCP server URL", value: MCP, copyable: true },
     ],
   },
@@ -91,7 +93,7 @@ const CLAUDE_WEB_GROUPS: Group[] = [
 
 const formatTime = (ms: number | null): string => {
   if (!ms) return "—";
-  return new Date(ms).toLocaleString("id-ID", {
+  return new Date(ms).toLocaleString("en-US", {
     day: "numeric", month: "short", year: "numeric",
     hour: "2-digit", minute: "2-digit",
   });
@@ -121,7 +123,7 @@ function CopyRow({ field }: { field: Field }) {
       setTimeout(() => setCopied(false), 1200);
       toast.success(`${field.label} copied`, { id: `copy-${field.label}` });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Clipboard tidak tersedia");
+      toast.error(e instanceof Error ? e.message : "Clipboard unavailable");
     }
   };
   return (
@@ -161,7 +163,7 @@ function GroupCard({ group }: { group: Group }) {
       await navigator.clipboard.writeText(text);
       toast.success(`${group.title} copied`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Clipboard tidak tersedia");
+      toast.error(e instanceof Error ? e.message : "Clipboard unavailable");
     }
   };
   const copyableCount = group.fields.filter((f) => f.copyable).length;
@@ -191,7 +193,7 @@ function CopySnippet({ title, code }: { title: string; code: string }) {
       setTimeout(() => setCopied(false), 1200);
       toast.success(`${title} copied`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Clipboard tidak tersedia");
+      toast.error(e instanceof Error ? e.message : "Clipboard unavailable");
     }
   };
   return (
@@ -229,25 +231,25 @@ function ChatGPTTab() {
     <div className="space-y-6">
       <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-xs text-foreground/90">
         <p>
-          <strong>OAuth — bukan paste token.</strong> Token auto-minted setelah kamu
-          klik <em>Allow</em> di consent page. <strong>JANGAN</strong> paste nsn_
-          script token di form ChatGPT. Script tokens cuma untuk Claude Desktop /
-          Cursor / curl (tab Script tokens di sidebar).
+          <strong>OAuth — not a pasted token.</strong> The token is auto-minted after you
+          click <em>Allow</em> on the consent page. <strong>DO NOT</strong> paste an nsn_
+          script token into the ChatGPT form. Script tokens are only for Claude Desktop /
+          Cursor / curl (Script tokens tab in the sidebar).
         </p>
       </div>
-      <Step n={1} title="Buka ChatGPT → Settings → Connectors → New App">
+      <Step n={1} title="Open ChatGPT → Settings → Connectors → New App">
         <p>Authentication = OAuth, Registration method = User-Defined OAuth Client.</p>
       </Step>
       <section className="space-y-3">
-        <p className="text-sm font-semibold">Step 2 — Paste field-field ini</p>
+        <p className="text-sm font-semibold">Step 2 — Paste these fields</p>
         <div className="grid gap-3">
           {CHATGPT_GROUPS.map((g) => <GroupCard key={g.title} group={g} />)}
         </div>
       </section>
-      <Step n={3} title="Klik Create → Connect → Allow di consent page">
+      <Step n={3} title="Click Create → Connect → Allow on the consent page">
         <p>
-          ChatGPT redirect ke <code className="text-xs">/oauth/authorize</code>. Review params, klik Allow.
-          Token aktif 1 tahun.
+          ChatGPT redirects to <code className="text-xs">/oauth/authorize</code>. Review the params, click Allow.
+          The token is valid for 1 year.
         </p>
       </Step>
     </div>
@@ -272,9 +274,9 @@ function ClaudeTab() {
   return (
     <div className="space-y-6">
       <div className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
-        Claude punya dua product:{" "}
-        <strong className="text-foreground">claude.ai (web)</strong> pakai OAuth flow seperti ChatGPT;{" "}
-        <strong className="text-foreground">Claude Desktop</strong> pakai JSON config + bridge stdio.
+        Claude has two products:{" "}
+        <strong className="text-foreground">claude.ai (web)</strong> uses an OAuth flow like ChatGPT;{" "}
+        <strong className="text-foreground">Claude Desktop</strong> uses a JSON config + stdio bridge.
       </div>
 
       <section className="space-y-3">
@@ -283,10 +285,10 @@ function ClaudeTab() {
         <div className="grid gap-3">
           {CLAUDE_WEB_GROUPS.map((g) => <GroupCard key={g.title} group={g} />)}
         </div>
-        <Step n={2} title="Klik Connect → Allow">
+        <Step n={2} title="Click Connect → Allow">
           <p>
-            Claude auto-discover <code>/.well-known/oauth-authorization-server</code>, bounce ke
-            consent page Silong. Setelah Allow, token aktif 1 tahun.
+            Claude auto-discovers <code>/.well-known/oauth-authorization-server</code>, then bounces to
+            the WrathNote consent page. After Allow, the token is valid for 1 year.
           </p>
         </Step>
       </section>
@@ -294,8 +296,8 @@ function ClaudeTab() {
       <section className="space-y-3">
         <p className="text-sm font-semibold">Claude Desktop — stdio bridge</p>
         <p className="text-xs text-muted-foreground">
-          Issue nsn_ token dulu di <strong>Script tokens</strong> (sidebar settings). Tempel ke{" "}
-          <code>YOUR_TOKEN_HERE</code> di JSON. Letakkan di:
+          Issue an nsn_ token first in <strong>Script tokens</strong> (settings sidebar). Paste it into{" "}
+          <code>YOUR_TOKEN_HERE</code> in the JSON. Save the file at:
         </p>
         <ul className="text-xs text-muted-foreground list-disc pl-5 space-y-0.5">
           <li>macOS: <code>~/Library/Application Support/Claude/claude_desktop_config.json</code></li>
@@ -303,7 +305,7 @@ function ClaudeTab() {
         </ul>
         <CopySnippet title="claude_desktop_config.json" code={desktopJson} />
         <p className="text-[11px] text-muted-foreground">
-          <code>mcp-remote</code> bridge HTTP MCP → stdio. Auto-install via <code>npx -y</code>.
+          <code>mcp-remote</code> bridges HTTP MCP → stdio. Auto-installs via <code>npx -y</code>.
         </p>
       </section>
     </div>
@@ -328,8 +330,8 @@ function OthersTab() {
   return (
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
-        Cursor / Cline / Windsurf / Continue dll — semua pakai JSON config standar. Issue nsn_
-        token dulu di <strong>Script tokens</strong>, tempel ke <code>YOUR_TOKEN_HERE</code>.
+        Cursor / Cline / Windsurf / Continue etc. — all use the standard JSON config. Issue an nsn_
+        token first in <strong>Script tokens</strong>, then paste it into <code>YOUR_TOKEN_HERE</code>.
       </p>
       <CopySnippet title="Cursor / Cline / Windsurf — mcp config" code={cursorJson} />
       <CopySnippet title="Test via curl" code={curlSnippet} />
@@ -337,7 +339,7 @@ function OthersTab() {
           as raw JSON, not app routes — next/link would prefetch them as RSC
           payloads, and they are meant to open in a new tab. */}
       <div className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground space-y-1">
-        <p className="font-semibold text-foreground">Discovery (untuk MCP-aware client baru)</p>
+        <p className="font-semibold text-foreground">Discovery (for new MCP-aware clients)</p>
         <p>
           {/* rules-allow: raw-internal-link — RFC 8414 discovery JSON, not an app route */}
           <a href="/.well-known/oauth-authorization-server" target="_blank" rel="noopener" className="inline-flex items-center gap-1 underline underline-offset-4 hover:text-foreground">
@@ -362,21 +364,21 @@ export function MCPSection() {
   const revoke = useMutation(api.oauth.mutations.revokeToken);
 
   const onRevoke = async (id: Id<"oauthAccessTokens">, label: string) => {
-    if (!window.confirm(`Revoke "${label}"? Aplikasi yang pakai token ini langsung kehilangan akses.`)) return;
+    if (!window.confirm(`Revoke "${label}"? Apps using this token lose access immediately.`)) return;
     try {
       await revoke({ id });
       toast.success("Token revoked");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Revoke gagal");
+      toast.error(e instanceof Error ? e.message : "Revoke failed");
     }
   };
 
   return (
     <div className="space-y-8">
       <p className="text-sm text-muted-foreground max-w-2xl">
-        Hubungkan workspace kamu ke MCP-aware client (ChatGPT, Claude, Cursor, dll) via OAuth
-        2.1 + PKCE atau static bearer token. Token scoped per-user — client cuma bisa lihat /
-        edit page kamu.
+        Connect your workspace to MCP-aware clients (ChatGPT, Claude, Cursor, etc.) via OAuth
+        2.1 + PKCE or a static bearer token. Tokens are scoped per user — a client can only see /
+        edit your pages.
       </p>
 
       <Tabs defaultValue="chatgpt">
@@ -393,14 +395,14 @@ export function MCPSection() {
       <section className="space-y-2">
         <h3 className="text-sm font-semibold">My OAuth tokens</h3>
         <p className="text-xs text-muted-foreground">
-          Token dari OAuth flow (ChatGPT / Claude.ai web). Untuk nsn_ script tokens (Cursor /
-          Claude Desktop / curl), buka tab <strong>Script tokens</strong> di sidebar.
+          Tokens from the OAuth flow (ChatGPT / Claude.ai web). For nsn_ script tokens (Cursor /
+          Claude Desktop / curl), open the <strong>Script tokens</strong> tab in the sidebar.
         </p>
         {rows === undefined ? (
-          <div className="border border-border rounded-lg p-6 text-sm text-muted-foreground">Memuat…</div>
+          <div className="border border-border rounded-lg p-6 text-sm text-muted-foreground">Loading…</div>
         ) : rows.length === 0 ? (
           <div className="border border-border rounded-lg p-8 text-center text-sm text-muted-foreground">
-            Belum ada OAuth token. Connect via tab di atas untuk mint token pertama.
+            No OAuth tokens yet. Connect via a tab above to mint your first token.
           </div>
         ) : (
           <div className="overflow-x-auto border border-border rounded-lg">
@@ -410,7 +412,7 @@ export function MCPSection() {
                   <th className="px-3 py-3 text-left text-xs font-medium">Status</th>
                   <th className="px-3 py-3 text-left text-xs font-medium">Label / Client</th>
                   <th className="px-3 py-3 text-left text-xs font-medium">Token</th>
-                  <th className="px-3 py-3 text-left text-xs font-medium">Dibuat</th>
+                  <th className="px-3 py-3 text-left text-xs font-medium">Created</th>
                   <th className="px-3 py-3 text-left text-xs font-medium">Last used</th>
                   <th className="px-3 py-3 text-left text-xs font-medium">Expires</th>
                   <th className="px-3 py-3" />

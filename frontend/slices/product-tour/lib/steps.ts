@@ -1,3 +1,4 @@
+// wrathnote: rebrand Silong -> WrathNote (P4)
 /** Ordered feature-tour steps. Pure data — the icon is a lucide component
  *  ref (same pattern as the sidebar's NavRow). `target` names a surface the
  *  tour navigates to as the step is shown; steps without a target describe a
@@ -32,7 +33,7 @@ export interface TourStep {
 export const TOUR_STEPS: TourStep[] = [
   {
     icon: Compass,
-    title: "Welcome to open-silong",
+    title: "Welcome to WrathNote",
     body: "An open-source workspace that blends Notion-style docs and databases with an Obsidian-style knowledge graph. This tour opens each feature as we go — your data always stays yours, exportable to JSON or Markdown anytime.",
   },
   {
