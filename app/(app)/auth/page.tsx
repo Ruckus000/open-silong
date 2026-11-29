@@ -1,3 +1,4 @@
+// wrathnote: rebrand Silong -> WrathNote (P4)
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
@@ -9,7 +10,7 @@ import { SetupPointer } from "./SetupPointer";
 
 export const metadata: Metadata = {
   title: "Sign in",
-  description: "Sign in or create a Silong workspace",
+  description: "Sign in or create a WrathNote workspace",
   robots: { index: false, follow: false },
 };
 
@@ -21,8 +22,9 @@ export default function AuthPage() {
           href="/"
           className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition hover:text-foreground"
         >
+          {/* wrathnote: translated to English (P5) */}
           <ArrowLeft className="size-3.5" />
-          Kembali ke beranda
+          Back to home
         </Link>
         <div className="space-y-6 rounded-xl border p-8 shadow-sm">
           <DemoGuestEntry />

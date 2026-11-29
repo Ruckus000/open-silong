@@ -229,7 +229,8 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: "databases_create_inline",
-    description: "ONE-SHOT: create a Notion-style database AND embed it as an inline block at the end of an existing page. Use this when the user says 'tambahkan database / table / tracker DI halaman ini' — NOT pages_append_markdown with a markdown table (which creates a static table block, NOT a real database). Same `properties` shape as databases_create. Returns dbId + the embed blockId.",
+    // wrathnote: user/MCP-facing messages translated to English (P5)
+    description: "ONE-SHOT: create a Notion-style database AND embed it as an inline block at the end of an existing page. Use this when the user says 'add a database / table / tracker TO this page' — NOT pages_append_markdown with a markdown table (which creates a static table block, NOT a real database). Same `properties` shape as databases_create. Returns dbId + the embed blockId.",
     inputSchema: obj({
       pageId: { type: "string" },
       name: { type: "string" },
@@ -624,7 +625,7 @@ async function dispatchTool(
       if (!markdown) return errResult("markdown is required");
       try {
         // Internal mutation — public api.pages.appendMarkdown calls
-        // requireAuth which throws "Belum login" since MCP has no
+        // requireAuth which throws "Not signed in" since MCP has no
         // Convex session (auth is bearer-resolved upstream).
         const appendedBlockCount = await ctx.runMutation(internal.mcp.internal.appendMarkdownAs, {
           userId, pageId, markdown,

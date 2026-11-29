@@ -44,7 +44,8 @@ function envSet(pair, label) {
     const out = `${e.stdout || ""}${e.stderr || ""}`;
     const denied = /403|Unauthorized|WriteEnvironmentVariables/i.test(out);
     console.error(
-      `[setup-auth] ✖ gagal set ${label}${denied ? " — deploy key tidak punya izin tulis env (WriteEnvironmentVariables)" : ""}`,
+      // wrathnote: user/MCP-facing messages translated to English (P5)
+      `[setup-auth] ✖ failed to set ${label}${denied ? " — deploy key has no permission to write env (WriteEnvironmentVariables)" : ""}`,
     );
     const firstLines = out.trim().split("\n").slice(0, 2).join("\n");
     if (firstLines) console.error(firstLines);
@@ -101,16 +102,17 @@ if (ok) {
 if (!ok) {
   console.error(`
 [setup-auth] ──────────────────────────────────────────────────────────
-  Kunci login TIDAK terpasang. Penyebab paling umum:
-   1. Deploy key kamu tidak mencentang capability env — di UI deploy key
-      Convex terbaru, pastikan key punya: deployment:deploy +
-      deployment:env:view + deployment:env:write (atau pilih full access).
+  Sign-in keys were NOT installed. Most common causes:
+   1. Your deploy key doesn't have the env capability checked — in the
+      newer Convex deploy key UI, make sure the key has: deployment:deploy +
+      deployment:env:view + deployment:env:write (or choose full access).
       Generate: dashboard.convex.dev → project → Production → Settings →
       Deploy Keys.
-   2. Akun pembuat key bukan admin / Project Admin di team Convex itu.
-  Build TETAP dilanjutkan — situs akan live, tapi daftar/login owner
-  gagal sampai key diganti di Vercel lalu Redeploy.
-  Buka /setup di situsmu — halaman itu memandu langkah perbaikannya.
+   2. The account that created the key isn't an admin / Project Admin on
+      that Convex team.
+  The build STILL continues — the site will go live, but owner sign-in
+  will fail until the key is replaced in Vercel and you Redeploy.
+  Open /setup on your site — that page walks you through the fix.
 ──────────────────────────────────────────────────────────────────────`);
   process.exit(0);
 }

@@ -1,78 +1,20 @@
 import { convexAuth } from "@convex-dev/auth/server";
-import { ConvexError } from "convex/values";
-import { Password } from "@convex-dev/auth/providers/Password";
-import { Anonymous } from "@convex-dev/auth/providers/Anonymous";
 import Google from "@auth/core/providers/google";
-import { toHex } from "./_shared/encoding";
+// wrathnote: allowlist gate for every Google sign-in (patch P1).
+import { assertEmailAllowed } from "./_shared/signupAllowlist";
 
+// wrathnote: Google is the only provider (patch P1). The Password and
+// Anonymous providers are removed so nobody can create an account outside
+// WRATHNOTE_ALLOWED_EMAILS. Google's profile() runs on every OAuth callback,
+// before @convex-dev/auth creates or links the user; a throw aborts the
+// sign-in. Registered unconditionally: this instance is Google-only.
 export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
   providers: [
-    Password({
-      profile(params) {
-        // Guard BEFORE any account row is created: without the JWT signing
-        // key no sign-in can ever succeed — fail with a pointer to /setup
-        // instead of a half-created account. Mirrors
-        // template-personal-brand-os c85c66a.
-        if (!process.env.JWT_PRIVATE_KEY) {
-          throw new ConvexError(
-            "Kunci login belum terpasang di backend. Buka /setup di situs ini untuk panduan perbaikannya.",
-          );
-        }
-        return { email: params.email as string };
-      },
-      crypto: {
-        async hashSecret(password: string) {
-          const salt = crypto.getRandomValues(new Uint8Array(16));
-          const encoder = new TextEncoder();
-          const keyMaterial = await crypto.subtle.importKey(
-            "raw",
-            encoder.encode(password),
-            "PBKDF2",
-            false,
-            ["deriveBits"]
-          );
-          const hashBuffer = await crypto.subtle.deriveBits(
-            { name: "PBKDF2", salt, iterations: 10000, hash: "SHA-256" },
-            keyMaterial,
-            256
-          );
-          const hashHex = toHex(new Uint8Array(hashBuffer));
-          const saltHex = toHex(salt);
-          return `pbkdf2_${saltHex}_${hashHex}`;
-        },
-        async verifySecret(password: string, hash: string) {
-          if (hash.startsWith("pt_")) return hash === `pt_${password}`;
-          const parts = hash.split("_");
-          if (parts[0] !== "pbkdf2" || parts.length !== 3) return false;
-          const salt = new Uint8Array(
-            parts[1].match(/.{2}/g)!.map((byte) => parseInt(byte, 16))
-          );
-          const encoder = new TextEncoder();
-          const keyMaterial = await crypto.subtle.importKey(
-            "raw",
-            encoder.encode(password),
-            "PBKDF2",
-            false,
-            ["deriveBits"]
-          );
-          const hashBuffer = await crypto.subtle.deriveBits(
-            { name: "PBKDF2", salt, iterations: 10000, hash: "SHA-256" },
-            keyMaterial,
-            256
-          );
-          const hashHex = toHex(new Uint8Array(hashBuffer));
-          return hashHex === parts[2];
-        },
+    Google({
+      profile(p) {
+        const email = assertEmailAllowed(p.email, p.email_verified);
+        return { id: p.sub, email, name: p.name, image: p.picture };
       },
     }),
-    // Google OAuth is opt-in: only registered when the deployment has
-    // credentials (bunx convex env set AUTH_GOOGLE_ID/SECRET). The
-    // public demo + fresh clones run without it — pair with
-    // NEXT_PUBLIC_AUTH_GOOGLE=1 on the frontend to show the button.
-    ...(process.env.AUTH_GOOGLE_ID ? [Google] : []),
-    // Demo guest mode — the showcase deployment auto-signs visitors in
-    // anonymously so they land straight in a real workspace (no form).
-    // Anonymous users are blocked from claimSuperAdmin (see admin/mutations).
-    Anonymous,
   ],
 });

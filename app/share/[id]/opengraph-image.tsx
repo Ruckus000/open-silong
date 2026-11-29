@@ -1,9 +1,10 @@
+// wrathnote: rebrand Silong -> WrathNote (P4)
 import { ImageResponse } from "next/og";
 import { fetchQuery } from "convex/nextjs";
 import { api } from "@convex/_generated/api";
 import { siteUrlFromEnv } from "@/shared/lib/siteUrl";
 
-export const alt = "Shared via Silong";
+export const alt = "Shared via WrathNote";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -15,13 +16,13 @@ interface Props {
  *  a baked-in one. Falls back to the product name when env is unset. */
 const brandHost = (() => {
   const u = siteUrlFromEnv();
-  if (!u) return "Silong";
-  try { return new URL(u).host; } catch { return "Silong"; }
+  if (!u) return "WrathNote";
+  try { return new URL(u).host; } catch { return "WrathNote"; }
 })();
 
 export default async function OG({ params }: Props) {
   const { id } = await params;
-  let title = "Shared on Silong";
+  let title = "Shared on WrathNote";
   let icon = "📄";
   let cover: string | null = null;
   try {
@@ -60,7 +61,7 @@ export default async function OG({ params }: Props) {
       >
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
           <div style={{ fontSize: 28, opacity: 0.7, letterSpacing: 4, textTransform: "uppercase" }}>
-            Silong
+            WrathNote
           </div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>

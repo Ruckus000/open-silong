@@ -19,10 +19,11 @@ const REPO = "https://github.com/rahmanef63/open-silong";
 // Only CONVEX_DEPLOY_KEY is asked for — the build (vercel.json →
 // build:auto) deploys Convex functions, provisions auth keys
 // (scripts/setup-auth.mjs), and injects NEXT_PUBLIC_CONVEX_URL itself.
+// wrathnote: translated to English (P5)
 const CLONE_URL =
   `https://vercel.com/new/clone?repository-url=${REPO}` +
   `&env=CONVEX_DEPLOY_KEY` +
-  `&envDescription=${encodeURIComponent("Convex production deploy key — WAJIB capability deploy + env:view + env:write (atau full access)")}` +
+  `&envDescription=${encodeURIComponent("Convex production deploy key — REQUIRES capabilities deploy + env:view + env:write (or full access)")}` +
   `&envLink=${encodeURIComponent("https://dashboard.convex.dev")}`;
 
 export function DemoRibbon() {
@@ -36,7 +37,7 @@ export function DemoRibbon() {
             <Button
               size="sm"
               className="demo-wiggle gap-1.5 rounded-full pl-3 pr-2.5 shadow-lg"
-              aria-label="Deploy situs ini"
+              aria-label="Deploy this site"
             >
               <Rocket className="size-3.5" />
               Deploy
@@ -50,13 +51,14 @@ export function DemoRibbon() {
             <DropdownMenuItem asChild>
               <a href={CLONE_URL} target="_blank" rel="noopener noreferrer">
                 <Rocket className="size-3.5" />
-                Deploy situs ini
+                Deploy this site
               </a>
             </DropdownMenuItem>
             <DropdownMenuItem asChild>
               <a href={REPO} target="_blank" rel="noopener noreferrer">
                 <Github className="size-3.5" />
-                Source di GitHub
+                {/* wrathnote: P5 — translated to English */}
+                Source on GitHub
               </a>
             </DropdownMenuItem>
           </DropdownMenuContent>

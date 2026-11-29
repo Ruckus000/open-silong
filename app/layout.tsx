@@ -1,3 +1,4 @@
+// wrathnote: rebrand Silong -> WrathNote (P4)
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import { Inter, Fraunces } from "next/font/google";
@@ -42,12 +43,12 @@ const SITE_URL = siteUrlFromEnv() ?? "http://localhost:3000";
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "Silong — Open-source collaborative workspace",
-    template: "%s · Silong",
+    default: "WrathNote — private team workspace",
+    template: "%s · WrathNote",
   },
   description:
-    "An open-source Notion-inspired workspace for teams and personal use. Self-hostable, block-based, with multi-workspace, sharing, comments, snapshots, and a polished editor.",
-  authors: [{ name: "open-silong" }],
+    "WrathNote is a private team workspace: block-based pages, databases, sharing, comments, and snapshots.",
+  authors: [{ name: "WrathNote" }],
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [
@@ -59,21 +60,21 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    title: "Silong",
+    title: "WrathNote",
     statusBarStyle: "default",
   },
   openGraph: {
-    title: "Silong — Open-source collaborative workspace",
-    description: "An open-source Notion-inspired workspace, built for everyone. Self-hostable, block-based, real-time.",
+    title: "WrathNote — private team workspace",
+    description: "A private team workspace. Block-based, real-time.",
     type: "website",
     url: SITE_URL,
-    siteName: "Silong",
+    siteName: "WrathNote",
     images: [{ url: "/banner-dark.png", width: 1200, height: 630 }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Silong — Open-source collaborative workspace",
-    description: "Open-source Notion-inspired workspace. Block editor, databases, sharing, MIT licensed.",
+    title: "WrathNote — private team workspace",
+    description: "A private team workspace. Block editor, databases, sharing.",
     images: ["/banner-dark.png"],
   },
   verification: {

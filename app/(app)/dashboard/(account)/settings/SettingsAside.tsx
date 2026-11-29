@@ -25,29 +25,31 @@ type AsideContent = {
 // Docs live with the project, not on any one deployment's domain.
 const SITE_DOCS = "https://github.com/rahmanef63/open-silong";
 
+// wrathnote: translated to English (P5)
 const ASIDE: Record<SettingsKey, AsideContent> = {
   workspace: {
-    title: "Tentang workspace",
-    blurb: "Workspace = boundary kolaborasi. Tiap user dapat 1 personal workspace + bisa join workspace lain via invite.",
+    title: "About workspaces",
+    blurb: "Workspace = collaboration boundary. Every user gets 1 personal workspace + can join other workspaces via invite.",
     tips: [
-      { icon: User, label: "Slug workspace muncul di share URL" },
-      { icon: ShieldCheck, label: "Owner role pegang transfer + delete" },
+      { icon: User, label: "The workspace slug appears in share URLs" },
+      { icon: ShieldCheck, label: "The owner role handles transfer + delete" },
     ],
   },
   appearance: {
-    title: "Tema + density",
-    blurb: "Tema dipakai untuk seluruh dashboard. Density mempengaruhi tinggi baris sidebar + list view.",
+    title: "Theme + density",
+    blurb: "The theme applies to the whole dashboard. Density affects sidebar + list view row height.",
     tips: [
-      { icon: Palette, label: "System mode follow OS preference" },
+      { icon: Palette, label: "System mode follows your OS preference" },
     ],
   },
   ai: {
     title: "Bring your own AI keys",
-    blurb: "Kalau admin key kehabisan quota atau kamu mau pakai model premium, daftar key kamu di sini. Personal key cuma untuk kamu; workspace key di-share ke member.",
+    blurb: "If the admin key runs out of quota or you want a premium model, add your own key here. A personal key is only for you; a workspace key is shared with members.",
     tips: [
-      { icon: KeyRound, label: "Plaintext key di-encrypt sebelum disimpan (AES-GCM-256)" },
+      { icon: KeyRound, label: "Plaintext keys are encrypted before they are stored (AES-GCM-256)" },
       { icon: Bot, label: "Resolver order: personal preferOwn → workspace shared → admin fallback" },
-      { icon: ShieldCheck, label: "Workspace key butuh role owner / editor" },
+      // wrathnote: P3 made workspace-scope AI keys superadmin-only
+      { icon: ShieldCheck, label: "Only the instance superadmin can add workspace keys" },
     ],
     links: [
       { label: "OpenRouter API keys", href: "https://openrouter.ai/keys", external: true },
@@ -57,24 +59,24 @@ const ASIDE: Record<SettingsKey, AsideContent> = {
   },
   pages: {
     title: "Editor + sort defaults",
-    blurb: "Defaults baru muncul di page yang kamu buat setelahnya. Existing page tidak diubah.",
+    blurb: "New defaults apply to pages you create afterwards. Existing pages are not changed.",
     tips: [
-      { icon: FileText, label: "Sort default cuma untuk side-nav, bukan database view" },
+      { icon: FileText, label: "The default sort only applies to the side nav, not database views" },
     ],
   },
   backup: {
     title: "Export + import",
-    blurb: "JSON export berisi semua page + database + view kamu (snapshot + share-slug + wiki ikut). Import remap id otomatis.",
+    blurb: "The JSON export contains all your pages + databases + views (snapshots + share slugs + wiki included). Import remaps ids automatically.",
     tips: [
-      { icon: Save, label: "Import diulang aman — slug collision di-drop, sisanya passthrough" },
-      { icon: ShieldCheck, label: "Max 8 MB JSON / 50 MB ZIP / 3 import per menit" },
+      { icon: Save, label: "Re-importing is safe — slug collisions are dropped, the rest passes through" },
+      { icon: ShieldCheck, label: "Max 8 MB JSON / 50 MB ZIP / 3 imports per minute" },
     ],
   },
   "mcp-apps": {
     title: "MCP — Model Context Protocol",
-    blurb: "Standard buat agentic AI client (ChatGPT / Claude / Cursor / dll) ngomong sama workspace kamu. OAuth 2.1 + PKCE atau static bearer.",
+    blurb: "The standard for agentic AI clients (ChatGPT / Claude / Cursor / etc.) to talk to your workspace. OAuth 2.1 + PKCE or a static bearer token.",
     tips: [
-      { icon: ShieldCheck, label: "Token scoped per-user — client cuma akses page kamu" },
+      { icon: ShieldCheck, label: "Tokens are scoped per user — a client can only access your pages" },
       { icon: Sparkles, label: "Tools: pages_list, pages_search, pages_get, pages_create, pages_append_markdown" },
     ],
     links: [
@@ -85,10 +87,10 @@ const ASIDE: Record<SettingsKey, AsideContent> = {
   },
   mcp: {
     title: "Script tokens (nsn_)",
-    blurb: "Bearer token plain-text yang dipakai dari script / Claude Desktop / Cursor. Plain shown SEKALI di mint — store aman.",
+    blurb: "Plain-text bearer tokens used from scripts / Claude Desktop / Cursor. The plaintext is shown ONCE at mint — store it safely.",
     tips: [
-      { icon: KeyRound, label: "Max 10 token aktif per user" },
-      { icon: ShieldCheck, label: "Hash SHA-256 disimpan; revoke any time" },
+      { icon: KeyRound, label: "Max 10 active tokens per user" },
+      { icon: ShieldCheck, label: "Only the SHA-256 hash is stored; revoke any time" },
     ],
     links: [
       { label: "MCP server URL", href: mcpUrl() ?? "#", external: true },
@@ -96,15 +98,15 @@ const ASIDE: Record<SettingsKey, AsideContent> = {
   },
   webhooks: {
     title: "Outbound webhooks",
-    blurb: "POST event ke URL kamu (HMAC-SHA256 signature). Cocok buat sync data ke external system.",
+    blurb: "POSTs events to your URL (HMAC-SHA256 signature). Good for syncing data to an external system.",
     tips: [
       { icon: Webhook, label: "Events: page.created / page.updated / page.deleted" },
-      { icon: ShieldCheck, label: "Delivery log retain 30 hari" },
+      { icon: ShieldCheck, label: "Delivery log is retained for 30 days" },
     ],
   },
   tickets: {
     title: "Bug + feature requests",
-    blurb: "Tiket masuk ke admin queue. Reply admin muncul inline di sini.",
+    blurb: "Tickets go to the admin queue. Admin replies appear inline here.",
     tips: [
       { icon: LifeBuoy, label: "Priority low/med/high — admin override on review" },
     ],

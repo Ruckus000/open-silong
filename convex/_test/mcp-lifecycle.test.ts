@@ -1,4 +1,5 @@
 // @vitest-environment edge-runtime
+// wrathnote: assert the English gate error literals (P5 translation)
 //
 // The MCP surface could trash a page but not restore it, permanently delete
 // it, or list what was trashed. A half delete-lifecycle is worse than none:
@@ -119,6 +120,6 @@ test("every lifecycle mutation refuses another user's page", async () => {
     () => t.mutation(internal.mcp.internal.setFavorite, { userId: strangerId, pageId, favorite: true }),
     () => t.mutation(internal.mcp.internal.movePage, { userId: strangerId, pageId, parentId: null }),
   ]) {
-    await expect(call()).rejects.toThrow(/Tidak ditemukan/);
+    await expect(call()).rejects.toThrow(/Not found/);
   }
 });

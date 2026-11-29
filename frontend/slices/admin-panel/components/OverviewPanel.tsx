@@ -55,7 +55,8 @@ export function OverviewPanel() {
     return <div className="text-sm text-muted-foreground">Loading…</div>;
   }
   if (overview === null) {
-    return <div className="text-sm text-destructive">Tidak berwenang.</div>;
+    // wrathnote: translated to English (P5)
+    return <div className="text-sm text-destructive">Not authorized.</div>;
   }
 
   return (
