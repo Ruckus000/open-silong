@@ -64,6 +64,10 @@ When upstream ships an equivalent of a patch, drop our copy at the next sync and
   on Preview builds makes `setup-auth` and `convex deploy` run against production, or fail there.
 - `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`: `openssl rand -hex 32`.
 - **Do not** set `NEXT_PUBLIC_DEMO`.
+- **Preview deployments are off** (project setting `previewDeploymentsDisabled`, set 2026-11-29).
+  Preview builds have no Convex env (the deploy key is Production-only), so every PR preview
+  failed at build. PRs are checked by GitHub CI instead. To turn previews back on, first give the
+  Preview environment `NEXT_PUBLIC_CONVEX_URL` for the dev deployment.
 
 **Not used**: `docker-compose.yml`, `scripts/install-pre-push.sh` (the Vercel build deploys
 Convex), `EMAIL_INBOUND_*`, `MCP_API_KEY` / `MCP_USER_ID` fallback realm tokens (per-user
