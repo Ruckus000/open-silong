@@ -35,7 +35,7 @@ const SEED_PAGES: Array<{ title: string; icon: string; blocks: Block[] }> = [
       bullet("**Databases** — view the same data as a Table, Board (kanban), List, Gallery, Calendar, Feed or Timeline."),
       bullet("**Share** a page with a link when you want someone to see it. Pages stay private until you turn sharing on."),
       bullet("**Collaborate** — invite teammates to a workspace, then use comments and @mentions."),
-      bullet("**Connect AI tools** — create an MCP token in Settings → MCP to use Claude, Cursor and similar apps with your pages."),
+      bullet("**Connect AI tools** — connect Claude, Cursor and similar apps in Settings → MCP."),
       bullet("**Use your own AI key** — add it in Settings → AI."),
       h2("Open the side menu"),
       p("Hover the sidebar to see all your pages. Click `+` to add new ones. Drag to reorder."),
