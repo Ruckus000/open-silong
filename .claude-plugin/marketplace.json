@@ -1,0 +1,14 @@
+{
+  "name": "wrathnote",
+  "owner": { "name": "WrathNote" },
+  "metadata": {
+    "description": "Claude Code plugins for the WrathNote workspace."
+  },
+  "plugins": [
+    {
+      "name": "wrathnote",
+      "source": "./plugins/wrathnote",
+      "description": "Connect Claude Code to your WrathNote workspace over MCP: search, read and edit pages and databases."
+    }
+  ]
+}

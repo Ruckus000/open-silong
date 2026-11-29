@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "wrathnote": {
+      "type": "http",
+      "url": "https://beaming-goshawk-968.convex.site/mcp",
+      "headers": {
+        "Authorization": "Bearer ${user_config.api_token}"
+      }
+    }
+  }
+}
