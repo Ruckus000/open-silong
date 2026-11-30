@@ -1,8 +1,12 @@
 /** MCP-internal queries + mutations — invoked by `convex/mcp/http.ts`
  *  after the HTTP layer has already authenticated the request via
  *  Bearer token. Each fn takes `userId` as an explicit arg and gates
- *  ownership inline (no `getAuthUserId` — the Convex auth context is
- *  empty for MCP requests).
+ *  access through `./access` (no `getAuthUserId` — the Convex auth context
+ *  is empty for MCP requests).
+ *
+ *  wrathnote: P11, access follows workspace membership, not row creator.
+ *  Every id goes through `readable` / `requireRead` / `requireWrite`, every
+ *  list through `readScope`, every new doc's workspace through `stampFor`.
  *
  *  Why a parallel surface instead of reusing `pages.ts` / `databases.ts`?
  *    1. Auth model differs — those use `requireAuth` which throws when
@@ -27,14 +31,20 @@ import { encodeSelect, isSelectType, type PropLike } from "./selectValues";
 // Static import — dynamic `await import("../_shared/markdown")` throws
 // "dynamic module import unsupported" inside Convex internal mutations.
 import { markdownToBlocks } from "../_shared/markdown";
-import { getActiveWorkspaceMutation } from "../_shared/workspace";
 // Memory-graph edge index + pure graph algorithms. The write mutations
 // below reindex a page's outgoing links after mutating its blocks; the
 // read queries build the Graph shape + BFS ego graphs the MCP graph_*
 // tools return.
 import { reindexPageLinks, slug } from "../_shared/links";
 import { collectDescendantIds } from "../pages";
-import { listMyWorkspaces, readActiveWorkspace } from "../_shared/workspace";
+import {
+  databasesInActiveWorkspace, listMyWorkspaces, pagesInActiveWorkspace, readActiveWorkspace,
+} from "../_shared/workspace";
+// wrathnote: workspace-membership gate (P11)
+import {
+  homeOf, inScope, isRowOf, readable, readScope, requireRead, requireWrite, roleOn, sameAudience, stampFor,
+  workspaceLabel,
+} from "./access";
 import { deletePageBlocks } from "../_shared/pageContent";
 import { deletePageGrantsForPage } from "../_shared/pageGrants";
 import {
@@ -58,12 +68,12 @@ export const listPages = internalQuery({
     pageSize: v.optional(v.number()),
     parentId: v.optional(v.union(v.string(), v.null())),
     includeTrashed: v.optional(v.boolean()),
+    workspaceId: v.optional(v.string()), // wrathnote: P11
   },
   handler: async (ctx, args) => {
-    const all = await ctx.db
-      .query("pages")
-      .withIndex("by_user", (q) => q.eq("userId", args.userId))
-      .take(COUNT_CAPS.pagesPerWorkspaceScan);
+    // wrathnote: one workspace, any member's pages (P11)
+    const ws = await readScope(ctx, args.userId, args.workspaceId);
+    const all = ws ? await pagesInActiveWorkspace(ctx, args.userId, ws) : [];
     const filtered = all.filter((p) => {
       if (!args.includeTrashed && p.trashed) return false;
       if (args.parentId !== undefined && p.parentId !== args.parentId) return false;
@@ -73,22 +83,25 @@ export const listPages = internalQuery({
     const size = Math.min(args.pageSize ?? 50, 100);
     const slice = filtered.slice(cursor, cursor + size);
     const nextCursor = cursor + size < filtered.length ? cursor + size : null;
-    return { items: slice, nextCursor, total: filtered.length };
+    return { items: slice, nextCursor, total: filtered.length, workspace: workspaceLabel(ws) };
   },
 });
 
 export const listDatabases = internalQuery({
-  args: { userId: v.id("users") },
+  args: { userId: v.id("users"), workspaceId: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    return await ctx.db.query("databases").withIndex("by_user", (q) => q.eq("userId", args.userId)).take(COUNT_CAPS.databasesPerWorkspaceScan);
+    // wrathnote: one workspace, any member's databases (P11)
+    const ws = await readScope(ctx, args.userId, args.workspaceId);
+    const items = ws ? await databasesInActiveWorkspace(ctx, args.userId, ws) : [];
+    return { items, workspace: workspaceLabel(ws) };
   },
 });
 
 export const fetchPage = internalQuery({
   args: { userId: v.id("users"), pageId: v.string() },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!doc || doc.userId !== args.userId) return null;
+    const doc = await readable(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
+    if (!doc) return null;
     // Splice blocks back in from `pageBlocks` (falls back to legacy
     // doc.blocks). MCP callers that render a page's content — jsonrpc
     // `pages_get`, http `nosion-fetch` — read `.blocks` off this shape,
@@ -100,9 +113,19 @@ export const fetchPage = internalQuery({
 export const fetchDatabase = internalQuery({
   args: { userId: v.id("users"), dbId: v.string() },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.get(args.dbId as Id<"databases">);
-    if (!doc || doc.userId !== args.userId) return null;
-    return doc;
+    return await readable(ctx, args.userId, "databases", args.dbId); // wrathnote: P11
+  },
+});
+
+/** wrathnote: a row with the database whose schema it uses, or null when either
+ *  is out of reach or the two do not really belong together (P11). */
+export const fetchRow = internalQuery({
+  args: { userId: v.id("users"), pageId: v.string() },
+  handler: async (ctx, args) => {
+    const row = await readable(ctx, args.userId, "pages", args.pageId);
+    if (!row?.rowOfDatabaseId) return null;
+    const db = await readable(ctx, args.userId, "databases", row.rowOfDatabaseId);
+    return db && isRowOf(row, db) ? { row, db } : null;
   },
 });
 
@@ -114,29 +137,53 @@ export const listRows = internalQuery({
     pageSize: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const db = await ctx.db.get(args.dbId as Id<"databases">);
-    if (!db || db.userId !== args.userId) return { items: [], nextCursor: null, total: 0 };
+    const db = await readable(ctx, args.userId, "databases", args.dbId); // wrathnote: P11
+    if (!db) return { items: [], nextCursor: null, total: 0 };
     const cursor = args.cursor ?? 0;
     const size = Math.min(args.pageSize ?? 50, 100);
     const sliceIds = db.rowIds.slice(cursor, cursor + size);
-    const rows = await Promise.all(sliceIds.map((id) => ctx.db.get(id as Id<"pages">)));
-    const items = rows.filter((r): r is NonNullable<typeof r> => !!r && r.userId === args.userId && !r.trashed);
+    // wrathnote: rows any member created; each row is gated on its own, because
+    // `rowIds` is client-writable and may name a page from elsewhere (P11)
+    const rows = await Promise.all(sliceIds.map((id) => readable(ctx, args.userId, "pages", id)));
+    const items = rows.filter((r): r is NonNullable<typeof r> => !!r && isRowOf(r, db) && !r.trashed);
     const nextCursor = cursor + size < db.rowIds.length ? cursor + size : null;
     return { items, nextCursor, total: db.rowIds.length };
   },
 });
 
-/** Full-text search across pages owned by `userId`. Uses the
+// wrathnote: full-text search of one workspace, as `features/search/queries`
+// does: every member's pages, plus the caller's own unstamped ones when it is
+// their personal workspace (P11)
+async function searchWorkspace(
+  ctx: QueryCtx, userId: Id<"users">, ws: Doc<"workspaces">, query: string, limit: number,
+): Promise<Doc<"pages">[]> {
+  const text = query.slice(0, CHAR_CAPS.searchQuery);
+  const hits = await ctx.db
+    .query("pages")
+    .withSearchIndex("search_content", (s) => s.search("searchText", text).eq("workspaceId", ws._id).eq("trashed", false))
+    .take(limit);
+  if (ws.isPersonal && (ws.ownerId ?? ws.userId) === userId) {
+    const own = await ctx.db
+      .query("pages")
+      .withSearchIndex("search_content", (s) => s.search("searchText", text).eq("userId", userId).eq("trashed", false))
+      .take(limit * 2);
+    for (const p of own) if (!p.workspaceId) hits.push(p);
+  }
+  return hits.slice(0, limit);
+}
+
+/** Full-text search across one workspace's pages. Uses the
  *  `search_content` searchIndex on `pages.searchText`. */
 export const searchPages = internalQuery({
-  args: { userId: v.id("users"), query: v.string(), limit: v.optional(v.number()) },
+  args: {
+    userId: v.id("users"), query: v.string(), limit: v.optional(v.number()),
+    workspaceId: v.optional(v.string()), // wrathnote: P11
+  },
   handler: async (ctx, args) => {
-    const q = args.query.slice(0, CHAR_CAPS.searchQuery);
-    const results = await ctx.db
-      .query("pages")
-      .withSearchIndex("search_content", (s) => s.search("searchText", q).eq("userId", args.userId).eq("trashed", false))
-      .take(Math.min(args.limit ?? 20, COUNT_CAPS.searchResultMax));
-    return results;
+    const ws = await readScope(ctx, args.userId, args.workspaceId); // wrathnote: P11
+    const limit = Math.min(args.limit ?? 20, COUNT_CAPS.searchResultMax);
+    const items = ws ? await searchWorkspace(ctx, args.userId, ws, args.query, limit) : [];
+    return { items, workspace: workspaceLabel(ws) };
   },
 });
 
@@ -154,16 +201,24 @@ export const createPage = internalMutation({
   },
   handler: async (ctx, args) => {
     const now = Date.now();
-    // Stamp the user's active workspace so the page is visible in
-    // sidebar + library (both filter by `by_workspace` index). Without
-    // this MCP-created pages exist on disk but vanish from the UI.
-    const ws = await getActiveWorkspaceMutation(ctx, args.userId);
+    // Stamp a workspace so the page is visible in sidebar + library (both
+    // filter by `by_workspace` index). Without this MCP-created pages exist
+    // on disk but vanish from the UI.
+    // wrathnote: the parent's (or row's database's) workspace, and the caller
+    // must be able to write there; the active one only at top level (P11)
+    const workspaceId = args.rowOfDatabaseId
+      ? await stampFor(ctx, args.userId, "databases", args.rowOfDatabaseId)
+      : await stampFor(ctx, args.userId, "pages", args.parentId);
+    if (args.rowOfDatabaseId && args.parentId
+      && (await stampFor(ctx, args.userId, "pages", args.parentId)) !== workspaceId) {
+      throw new Error("Not found");
+    }
     const seedBlocks: BlockLike[] = args.blocks?.length
       ? regenAllBlockIds(args.blocks as BlockLike[])
       : [{ id: uid(), type: "paragraph", text: "" }];
     const pageId = await ctx.db.insert("pages", {
       userId: args.userId,
-      workspaceId: ws._id,
+      workspaceId,
       parentId: args.parentId as Id<"pages"> | null,
       title: args.title ?? "",
       icon: args.icon ?? "📄",
@@ -190,10 +245,10 @@ export const updatePage = internalMutation({
     patch: v.any(),
   },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.get(args.pageId as Id<"pages">);
-    // wrathnote: user/MCP-facing messages translated to English (P5)
-    if (!doc || doc.userId !== args.userId) throw new Error("Not found");
-    const allowed = ["title", "icon", "cover", "blocks", "favorite", "parentId", "font", "smallText", "fullWidth", "locked", "rowProps"];
+    const doc = await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
+    // wrathnote: no `parentId`; reparenting goes through movePage, which checks
+    // the destination (P11)
+    const allowed = ["title", "icon", "cover", "blocks", "favorite", "font", "smallText", "fullWidth", "locked", "rowProps"];
     const patch: Record<string, unknown> = {};
     for (const k of allowed) {
       if (k in (args.patch ?? {})) patch[k] = args.patch[k];
@@ -223,7 +278,7 @@ export const updatePage = internalMutation({
       const prior = await readPageBlocks(ctx, doc);
       const priorHasContent =
         prior.length > 1 || buildSearchText("", prior).trim().length > 0;
-      if (priorHasContent) await captureSnapshot(ctx, doc, "before MCP overwrite");
+      if (priorHasContent) await captureSnapshot(ctx, doc, "before MCP overwrite", args.userId); // wrathnote: P11
 
       // Block edit → split writer (writes pageBlocks + denorm, empties doc).
       const rest: Record<string, unknown> = { ...patch };
@@ -246,8 +301,7 @@ export const updatePage = internalMutation({
 export const movePage = internalMutation({
   args: { userId: v.id("users"), pageId: v.string(), parentId: v.union(v.string(), v.null()) },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!doc || doc.userId !== args.userId) throw new Error("Not found");
+    const doc = await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
 
     // Same reparent validation `pages.update` performs. It was missing here,
     // so the REST surface (which has dispatched movePage all along) could
@@ -256,11 +310,9 @@ export const movePage = internalMutation({
     const newParentId = args.parentId as Id<"pages"> | null;
     if (newParentId != null && newParentId !== doc.parentId) {
       if (String(newParentId) === args.pageId) throw new Error("A page cannot be its own parent");
-      const target = await ctx.db.get(newParentId);
       // Not-found-vs-forbidden collapse, as everywhere else in this module.
-      if (!target || target.trashed || target.userId !== args.userId) {
-        throw new Error("Not found");
-      }
+      const target = await requireWrite(ctx, args.userId, "pages", newParentId); // wrathnote: P11
+      if (target.trashed) throw new Error("Not found");
       if ((target.workspaceId ?? null) !== (doc.workspaceId ?? null)) {
         throw new Error("Not found");
       }
@@ -278,8 +330,7 @@ export const movePage = internalMutation({
 export const trashPage = internalMutation({
   args: { userId: v.id("users"), pageId: v.string() },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!doc || doc.userId !== args.userId) throw new Error("Not found");
+    await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
     await ctx.db.patch(args.pageId as Id<"pages">, { trashed: true, updatedAt: Date.now() });
     return { ok: true };
   },
@@ -288,8 +339,7 @@ export const trashPage = internalMutation({
 export const duplicatePage = internalMutation({
   args: { userId: v.id("users"), pageId: v.string() },
   handler: async (ctx, args) => {
-    const src = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!src || src.userId !== args.userId) throw new Error("Not found");
+    const src = await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
     const now = Date.now();
     const srcBlocks = await readPageBlocks(ctx, src);
     const cloned = structuredClone(srcBlocks) as BlockLike[];
@@ -297,8 +347,9 @@ export const duplicatePage = internalMutation({
     const title = src.title ? `${src.title} (copy)` : "";
     const newPageId = await ctx.db.insert("pages", {
       userId: args.userId,
-      // Inherit src workspace if stamped; otherwise resolve active.
-      workspaceId: src.workspaceId ?? (await getActiveWorkspaceMutation(ctx, args.userId))._id,
+      // wrathnote: exactly the source's workspace. An unstamped source stays
+      // creator-only instead of landing in a possibly shared active one (P11)
+      workspaceId: src.workspaceId,
       parentId: src.parentId,
       title,
       icon: src.icon,
@@ -325,17 +376,19 @@ export const createDatabase = internalMutation({
     icon: v.optional(v.string()),
     properties: v.optional(v.array(v.any())),
     views: v.optional(v.array(v.any())),
+    hostPageId: v.optional(v.string()), // wrathnote: P11
   },
   handler: async (ctx, args) => {
     const now = Date.now();
-    const ws = await getActiveWorkspaceMutation(ctx, args.userId);
+    // wrathnote: an inline database belongs to its page's workspace (P11)
+    const workspaceId = await stampFor(ctx, args.userId, "pages", args.hostPageId);
     const titleProp = { id: uid(), name: "Name", type: "text" };
     const properties = args.properties?.length ? args.properties : [titleProp];
     const defaultView = { id: uid(), name: "Table", type: "table", sorts: [], filters: [], search: "" };
     const views = args.views?.length ? args.views : [defaultView];
     return await ctx.db.insert("databases", {
       userId: args.userId,
-      workspaceId: ws._id,
+      workspaceId,
       name: args.name ?? "Untitled database",
       icon: args.icon ?? "🗂️",
       properties,
@@ -351,8 +404,7 @@ export const createDatabase = internalMutation({
 export const updateDatabase = internalMutation({
   args: { userId: v.id("users"), dbId: v.string(), patch: v.any() },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.get(args.dbId as Id<"databases">);
-    if (!doc || doc.userId !== args.userId) throw new Error("Not found");
+    await requireWrite(ctx, args.userId, "databases", args.dbId); // wrathnote: P11
     await ctx.db.patch(args.dbId as Id<"databases">, { ...args.patch, updatedAt: Date.now() });
     return { ok: true };
   },
@@ -366,14 +418,12 @@ export const createRow = internalMutation({
     title: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const db = await ctx.db.get(args.dbId as Id<"databases">);
-    if (!db || db.userId !== args.userId) throw new Error("Not found");
+    const db = await requireWrite(ctx, args.userId, "databases", args.dbId); // wrathnote: P11
     const now = Date.now();
-    const ws = await getActiveWorkspaceMutation(ctx, args.userId);
     const blocks = [{ id: uid(), type: "paragraph", text: "" }];
     const rowId = await ctx.db.insert("pages", {
       userId: args.userId,
-      workspaceId: ws._id,
+      workspaceId: db.workspaceId, // wrathnote: the board's, not the caller's active one (P11)
       parentId: null,
       title: args.title ?? "",
       icon: "📄",
@@ -399,8 +449,7 @@ export const createRow = internalMutation({
 export const updateRow = internalMutation({
   args: { userId: v.id("users"), rowPageId: v.string(), rowProps: v.any() },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.get(args.rowPageId as Id<"pages">);
-    if (!doc || doc.userId !== args.userId) throw new Error("Not found");
+    const doc = await requireWrite(ctx, args.userId, "pages", args.rowPageId); // wrathnote: P11
     const merged = { ...(doc.rowProps ?? {}), ...(args.rowProps ?? {}) };
     await ctx.db.patch(args.rowPageId as Id<"pages">, { rowProps: merged, updatedAt: Date.now() });
     return { ok: true };
@@ -413,14 +462,14 @@ const REPAIR_BATCH = 200;
 export const repairSelectRows = internalMutation({
   args: { userId: v.id("users"), dbId: v.string(), offset: v.number() },
   handler: async (ctx, args) => {
-    const db = await ctx.db.get(args.dbId as Id<"databases">);
-    if (!db || db.userId !== args.userId) throw new Error("Not found");
+    const db = await requireWrite(ctx, args.userId, "databases", args.dbId); // wrathnote: P11
     const props = (db.properties as Array<PropLike & { id: string }>).filter((p) => isSelectType(p.type));
     const end = args.offset + REPAIR_BATCH;
     let repaired = 0;
     for (const rowId of db.rowIds.slice(args.offset, end)) {
-      const row = await ctx.db.get(rowId as Id<"pages">);
-      if (!row || row.userId !== args.userId) continue;
+      // wrathnote: any member's row, if this caller may write it (P11)
+      const row = await readable(ctx, args.userId, "pages", rowId);
+      if (!row || !isRowOf(row, db) || (await roleOn(ctx, args.userId, row)) === "viewer") continue;
       const next: Record<string, unknown> = { ...(row.rowProps ?? {}) };
       let changed = false;
       for (const p of props) {
@@ -446,8 +495,7 @@ export const repairSelectRows = internalMutation({
 export const appendMarkdownAs = internalMutation({
   args: { userId: v.id("users"), pageId: v.string(), markdown: v.string() },
   handler: async (ctx, args) => {
-    const page = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!page || page.userId !== args.userId) throw new Error("Not found");
+    const page = await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
     const parsed = markdownToBlocks(args.markdown);
     const cur = (await readPageBlocks(ctx, page)) as Array<{ id: string; type?: string; text?: string }>;
     const trimmed = cur.length === 1 && cur[0].type === "paragraph" && cur[0].text === ""
@@ -468,8 +516,7 @@ export const appendMarkdownAs = internalMutation({
 export const setTitleAs = internalMutation({
   args: { userId: v.id("users"), pageId: v.string(), title: v.string() },
   handler: async (ctx, args) => {
-    const page = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!page || page.userId !== args.userId) throw new Error("Not found");
+    const page = await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
     if (args.title.length > CHAR_CAPS.pageTitle) throw new Error("Title too long");
     // Title-only change — rebuild searchText from the stored blocks, but a
     // plain patch keeps `pageBlocks` untouched (don't empty content here).
@@ -489,10 +536,10 @@ export const setTitleAs = internalMutation({
 export const embedDatabaseAs = internalMutation({
   args: { userId: v.id("users"), pageId: v.string(), dbId: v.string() },
   handler: async (ctx, args) => {
-    const page = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!page || page.userId !== args.userId) throw new Error("Page not found");
-    const db = await ctx.db.get(args.dbId as Id<"databases">);
-    if (!db || db.userId !== args.userId) throw new Error("Database not found");
+    const page = await requireWrite(ctx, args.userId, "pages", args.pageId, "Page not found"); // wrathnote: P11
+    const db = await requireRead(ctx, args.userId, "databases", args.dbId, "Database not found"); // wrathnote: P11
+    // wrathnote: never embed across audiences (P11)
+    if (!(await sameAudience(ctx, args.userId, db, page))) throw new Error("Database not found");
     const cur = (await readPageBlocks(ctx, page)) as Array<{ id: string; type?: string; text?: string }>;
     // Drop the stub empty paragraph that new pages ship with so the
     // embed renders flush with the page top.
@@ -525,8 +572,7 @@ export const appendColumnsAs = internalMutation({
     if (args.columns.length < 2 || args.columns.length > 4) {
       throw new Error("columns must be 2..4 entries");
     }
-    const page = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!page || page.userId !== args.userId) throw new Error("Page not found");
+    const page = await requireWrite(ctx, args.userId, "pages", args.pageId, "Page not found"); // wrathnote: P11
     const layoutId = uid();
     const newLayout = {
       id: layoutId,
@@ -563,8 +609,7 @@ export const appendColumnsAs = internalMutation({
 export const setIconAs = internalMutation({
   args: { userId: v.id("users"), pageId: v.string(), icon: v.string() },
   handler: async (ctx, args) => {
-    const page = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!page || page.userId !== args.userId) throw new Error("Not found");
+    const page = await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
     const icon = args.icon.trim().slice(0, 8) || "📄";
     await ctx.db.patch(args.pageId as Id<"pages">, { icon, updatedAt: Date.now() });
     return { ok: true };
@@ -576,9 +621,9 @@ export const setIconAs = internalMutation({
 // Read queries answer the graph_* MCP tools; write mutations make the
 // graph a WRITABLE agent memory. All gate ownership inline via the
 // explicit `userId` arg (same pattern as the rest of this file — the
-// Convex auth ctx is empty on the MCP bearer path). MCP is per-USER
-// across all the user's workspaces (matches `listPages`), so the graph
-// collection walks the `by_user` page index, not a single workspace.
+// Convex auth ctx is empty on the MCP bearer path).
+// wrathnote: a graph read covers ONE workspace: the anchor page's own, or for
+// graph_global / graph_tags / graph_by_tag the one `readScope` picks (P11).
 
 /** Max backlink/outgoing edge rows returned for one page. */
 const GRAPH_LINKS_CAP = 1_000;
@@ -617,17 +662,18 @@ function stripWikiBrackets(s: string): string {
   return String(s ?? "").replace(/^\s*\[\[/, "").replace(/\]\]\s*$/, "").trim();
 }
 
-/** Assemble the per-user graph: every live page owned by `userId` (node
- *  meta) plus its outgoing `pageLinks` rows (edges). Bounded by the caps
- *  above — the source-edge fan-out uses the `by_source` index per page. */
-async function collectUserGraph(
+/** Assemble one workspace's graph: every live page in it (node meta) plus
+ *  its outgoing `pageLinks` rows (edges). Bounded by the caps above — the
+ *  source-edge fan-out uses the `by_source` index per page. */
+// wrathnote: was every page the user created, in any workspace (P11)
+async function collectGraph(
   ctx: QueryCtx,
   userId: Id<"users">,
+  ws: Doc<"workspaces"> | null,
 ): Promise<{ edges: Doc<"pageLinks">[]; pages: GraphPageMeta[] }> {
-  const allPages = await ctx.db
-    .query("pages")
-    .withIndex("by_user", (q) => q.eq("userId", userId))
-    .take(GRAPH_PAGE_CAP);
+  const allPages = ws
+    ? (await pagesInActiveWorkspace(ctx, userId, ws)).slice(0, GRAPH_PAGE_CAP)
+    : [];
   const live = allPages.filter((p) => !p.trashed);
   const pages: GraphPageMeta[] = live.map((p) => ({
     _id: p._id,
@@ -650,8 +696,9 @@ async function collectUserGraph(
 export const graphBacklinks = internalQuery({
   args: { userId: v.id("users"), pageId: v.string() },
   handler: async (ctx, args) => {
-    const target = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!target || target.userId !== args.userId) return { backlinks: [] };
+    const target = await readable(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
+    const home = target && (await homeOf(ctx, args.userId, target));
+    if (!home) return { backlinks: [] };
     const rows = await ctx.db
       .query("pageLinks")
       .withIndex("by_target", (q) => q.eq("targetPageId", args.pageId as Id<"pages">))
@@ -661,7 +708,7 @@ export const graphBacklinks = internalQuery({
     }> = [];
     for (const r of rows) {
       const src = await ctx.db.get(r.sourcePageId);
-      if (!src || src.userId !== args.userId || src.trashed) continue;
+      if (!src || !inScope(src, home, args.userId) || src.trashed) continue; // wrathnote: P11
       backlinks.push({
         pageId: src._id,
         title: src.title || "Untitled",
@@ -679,8 +726,9 @@ export const graphBacklinks = internalQuery({
 export const graphOutgoing = internalQuery({
   args: { userId: v.id("users"), pageId: v.string() },
   handler: async (ctx, args) => {
-    const page = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!page || page.userId !== args.userId) return { links: [] };
+    const page = await readable(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
+    const home = page && (await homeOf(ctx, args.userId, page));
+    if (!home) return { links: [] };
     const rows = await ctx.db
       .query("pageLinks")
       .withIndex("by_source", (q) => q.eq("sourcePageId", args.pageId as Id<"pages">))
@@ -695,7 +743,7 @@ export const graphOutgoing = internalQuery({
       let icon: string | undefined;
       if (r.resolved && r.targetPageId) {
         const t = await ctx.db.get(r.targetPageId);
-        if (t && t.userId === args.userId && !t.trashed) {
+        if (t && inScope(t, home, args.userId) && !t.trashed) { // wrathnote: P11
           targetTitle = t.title || "Untitled";
           icon = t.icon;
         }
@@ -717,10 +765,10 @@ export const graphOutgoing = internalQuery({
 export const graphNeighbors = internalQuery({
   args: { userId: v.id("users"), pageId: v.string(), depth: v.optional(v.number()) },
   handler: async (ctx, args): Promise<Graph> => {
-    const root = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!root || root.userId !== args.userId) return { nodes: [], edges: [] };
+    const root = await readable(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
+    if (!root) return { nodes: [], edges: [] };
     const depth = Math.min(Math.max(Math.floor(args.depth ?? 1), 1), GRAPH_DEPTH_MAX);
-    const { edges, pages } = await collectUserGraph(ctx, args.userId);
+    const { edges, pages } = await collectGraph(ctx, args.userId, await homeOf(ctx, args.userId, root)); // wrathnote: P11
     const full = buildGraphFromEdges(edges, pages, {
       includeTags: true,
       includeGhosts: true,
@@ -743,30 +791,32 @@ export const graphGlobal = internalQuery({
     userId: v.id("users"),
     limit: v.optional(v.number()),
     includeTags: v.optional(v.boolean()),
+    workspaceId: v.optional(v.string()), // wrathnote: P11
   },
-  handler: async (ctx, args): Promise<Graph> => {
-    const { edges, pages } = await collectUserGraph(ctx, args.userId);
+  handler: async (ctx, args): Promise<Graph & { workspace: ReturnType<typeof workspaceLabel> }> => {
+    const ws = await readScope(ctx, args.userId, args.workspaceId); // wrathnote: P11
+    const { edges, pages } = await collectGraph(ctx, args.userId, ws);
     const limit = Math.min(
       Math.max(Math.floor(args.limit ?? GRAPH_NODE_LIMIT_DEFAULT), 1),
       GRAPH_NODE_LIMIT_MAX,
     );
-    return buildGraphFromEdges(edges, pages, {
+    const graph = buildGraphFromEdges(edges, pages, {
       includeTags: args.includeTags ?? false,
       includeGhosts: true,
       includeOrphans: true,
       limit,
     });
+    return { ...graph, workspace: workspaceLabel(ws) };
   },
 });
 
 /** All tags + page counts, from the denormalized `pages.tags`. */
 export const graphTags = internalQuery({
-  args: { userId: v.id("users") },
+  args: { userId: v.id("users"), workspaceId: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const pages = await ctx.db
-      .query("pages")
-      .withIndex("by_user", (q) => q.eq("userId", args.userId))
-      .take(GRAPH_PAGE_CAP);
+    // wrathnote: one workspace, any member's pages (P11)
+    const ws = await readScope(ctx, args.userId, args.workspaceId);
+    const pages = ws ? (await pagesInActiveWorkspace(ctx, args.userId, ws)).slice(0, GRAPH_PAGE_CAP) : [];
     const counts = new Map<string, number>();
     for (const p of pages) {
       if (p.trashed) continue;
@@ -775,20 +825,19 @@ export const graphTags = internalQuery({
     const tags = Array.from(counts.entries())
       .map(([tag, count]) => ({ tag, count }))
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
-    return { tags };
+    return { tags, workspace: workspaceLabel(ws) };
   },
 });
 
 /** Pages carrying a given tag (denormalized `pages.tags`). */
 export const graphByTag = internalQuery({
-  args: { userId: v.id("users"), tag: v.string() },
+  args: { userId: v.id("users"), tag: v.string(), workspaceId: v.optional(v.string()) },
   handler: async (ctx, args) => {
+    // wrathnote: one workspace, any member's pages (P11)
+    const ws = await readScope(ctx, args.userId, args.workspaceId);
     const tag = normalizeTag(args.tag);
-    if (!tag) return { pages: [] };
-    const pages = await ctx.db
-      .query("pages")
-      .withIndex("by_user", (q) => q.eq("userId", args.userId))
-      .take(GRAPH_PAGE_CAP);
+    if (!tag) return { pages: [], workspace: workspaceLabel(ws) };
+    const pages = ws ? (await pagesInActiveWorkspace(ctx, args.userId, ws)).slice(0, GRAPH_PAGE_CAP) : [];
     const out: Array<{ pageId: string; title: string; icon: string }> = [];
     for (const p of pages) {
       if (p.trashed) continue;
@@ -796,7 +845,7 @@ export const graphByTag = internalQuery({
         out.push({ pageId: p._id, title: p.title || "Untitled", icon: p.icon });
       }
     }
-    return { pages: out };
+    return { pages: out, workspace: workspaceLabel(ws) };
   },
 });
 
@@ -805,8 +854,9 @@ export const graphByTag = internalQuery({
 export const graphUnlinkedMentions = internalQuery({
   args: { userId: v.id("users"), pageId: v.string() },
   handler: async (ctx, args) => {
-    const page = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!page || page.userId !== args.userId) return { mentions: [] };
+    const page = await readable(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
+    const home = page && (await homeOf(ctx, args.userId, page));
+    if (!home) return { mentions: [] };
     const title = (page.title ?? "").trim();
     if (!title) return { mentions: [] };
     // Pages already linking to this one — exclude them (they're "linked").
@@ -815,13 +865,7 @@ export const graphUnlinkedMentions = internalQuery({
       .withIndex("by_target", (q) => q.eq("targetPageId", args.pageId as Id<"pages">))
       .take(GRAPH_LINKS_CAP);
     const linked = new Set<string>(linkedRows.map((r) => String(r.sourcePageId)));
-    const q = title.slice(0, CHAR_CAPS.searchQuery);
-    const results = await ctx.db
-      .query("pages")
-      .withSearchIndex("search_content", (s) =>
-        s.search("searchText", q).eq("userId", args.userId).eq("trashed", false),
-      )
-      .take(COUNT_CAPS.searchResultMax);
+    const results = await searchWorkspace(ctx, args.userId, home, title, COUNT_CAPS.searchResultMax); // wrathnote: P11
     const mentions: Array<{ pageId: string; title: string; icon: string; snippet: string }> = [];
     for (const r of results) {
       if (String(r._id) === String(page._id)) continue;
@@ -842,9 +886,9 @@ export const graphUnlinkedMentions = internalQuery({
 export const graphRelated = internalQuery({
   args: { userId: v.id("users"), pageId: v.string() },
   handler: async (ctx, args) => {
-    const root = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!root || root.userId !== args.userId) return { related: [] };
-    const { edges, pages } = await collectUserGraph(ctx, args.userId);
+    const root = await readable(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
+    if (!root) return { related: [] };
+    const { edges, pages } = await collectGraph(ctx, args.userId, await homeOf(ctx, args.userId, root)); // wrathnote: P11
     const full = buildGraphFromEdges(edges, pages, {
       includeTags: true,
       includeGhosts: false,
@@ -890,7 +934,7 @@ export const createLinkedNote = internalMutation({
   handler: async (ctx, args) => {
     const title = args.title;
     if (title.length > CHAR_CAPS.pageTitle) throw new Error("Title too long");
-    const ws = await getActiveWorkspaceMutation(ctx, args.userId);
+    const workspaceId = await stampFor(ctx, args.userId, "pages", null); // wrathnote: active, writable (P11)
 
     // Assemble body: base markdown, then a wikilink line per link, then a
     // single line of #tags. `#tag` (no space) stays a paragraph — a lone
@@ -913,7 +957,7 @@ export const createLinkedNote = internalMutation({
     const now = Date.now();
     const pageId = await ctx.db.insert("pages", {
       userId: args.userId,
-      workspaceId: ws._id,
+      workspaceId,
       parentId: null,
       title,
       icon: args.icon?.trim() || "📄",
@@ -946,14 +990,16 @@ export const addLink = internalMutation({
     alias: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const page = await ctx.db.get(args.fromPageId as Id<"pages">);
-    if (!page || page.userId !== args.userId) throw new Error("Not found");
+    const page = await requireWrite(ctx, args.userId, "pages", args.fromPageId); // wrathnote: P11
 
     let title = stripWikiBrackets(args.to);
     const maybeId = ctx.db.normalizeId("pages", args.to);
     if (maybeId) {
       const target = await ctx.db.get(maybeId);
-      if (target && target.userId === args.userId) title = target.title || title;
+      // wrathnote: the title is WRITTEN into `page`, so it may only come from a
+      // page with the same audience. A missing page answers the same (P11)
+      if (!target || !(await sameAudience(ctx, args.userId, target, page))) throw new Error("Not found");
+      title = target.title || title;
     }
     if (!title) throw new Error("link target is empty");
 
@@ -980,8 +1026,7 @@ export const addLink = internalMutation({
 export const addTag = internalMutation({
   args: { userId: v.id("users"), pageId: v.string(), tag: v.string() },
   handler: async (ctx, args) => {
-    const page = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!page || page.userId !== args.userId) throw new Error("Not found");
+    const page = await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
     const tag = normalizeTag(args.tag);
     if (!tag) throw new Error("Invalid tag");
     if ((page.tags ?? []).includes(tag)) {
@@ -1068,7 +1113,8 @@ export const structureUpsert = internalMutation({
     if (!source || !/^[a-zA-Z0-9_.-]{1,64}$/.test(source)) {
       throw new Error("source must be 1-64 chars of [A-Za-z0-9_.-]");
     }
-    const ws = await getActiveWorkspaceMutation(ctx, args.userId);
+    // wrathnote: the graft point's workspace, else the active one; writable (P11)
+    const workspaceId = await stampFor(ctx, args.userId, "pages", args.parentId);
     const now = Date.now();
 
     let created = 0, updated = 0, visited = 0;
@@ -1077,6 +1123,7 @@ export const structureUpsert = internalMutation({
       nodes: StructureNode[],
       parentId: Id<"pages"> | null,
       depth: number,
+      above: Set<string>, // wrathnote: ids of every ancestor, to refuse cycles (P11)
     ): Promise<void> => {
       if (depth > MAX_DEPTH) throw new Error(`Structure deeper than ${MAX_DEPTH} levels`);
       for (const node of nodes) {
@@ -1093,16 +1140,25 @@ export const structureUpsert = internalMutation({
         }
 
         // Idempotency probe — one indexed lookup per node.
-        const existing = await ctx.db
+        const matches = ctx.db
           .query("pages")
           .withIndex("by_workspace_externalKey", (q) =>
-            q.eq("workspaceId", ws._id).eq("externalKey", externalKey),
-          )
-          .first();
+            q.eq("workspaceId", workspaceId).eq("externalKey", externalKey),
+          );
+        // wrathnote: unstamped pages of every user share this index range (P11)
+        const existing = workspaceId
+          ? await matches.first()
+          : await matches.filter((q) => q.eq(q.field("userId"), args.userId)).first();
 
         let pageId: Id<"pages">;
         if (existing && !existing.trashed) {
           pageId = existing._id;
+          // wrathnote: the same cycle guard `movePage` has (P11)
+          if (above.has(pageId)) throw new Error("A page cannot be moved under its own descendant");
+          // wrathnote: overwriting another member's page leaves a restore point (P11)
+          if (node.markdown && existing.userId !== args.userId) {
+            await captureSnapshot(ctx, existing, "before MCP overwrite", args.userId);
+          }
           await ctx.db.patch(pageId, {
             title,
             ...(node.icon ? { icon: node.icon } : {}),
@@ -1118,7 +1174,7 @@ export const structureUpsert = internalMutation({
         } else {
           pageId = await ctx.db.insert("pages", {
             userId: args.userId,
-            workspaceId: ws._id,
+            workspaceId,
             parentId,
             title,
             icon: node.icon ?? "📄",
@@ -1141,17 +1197,19 @@ export const structureUpsert = internalMutation({
         if (fresh) await reindexPageLinks(ctx, fresh, blocks);
 
         if (Array.isArray(node.children) && node.children.length) {
-          await walk(node.children as StructureNode[], pageId, depth + 1);
+          await walk(node.children as StructureNode[], pageId, depth + 1, new Set([...above, pageId]));
         }
       }
     };
 
+    // wrathnote: access to the graft point was checked by stampFor above (P11)
     const rootParent = args.parentId ? (args.parentId as Id<"pages">) : null;
-    if (rootParent) {
-      const parent = await ctx.db.get(rootParent);
-      if (!parent || parent.userId !== args.userId) throw new Error("Not found");
+    const above = new Set<string>();
+    for (let id = rootParent; id && !above.has(id);) {
+      above.add(id);
+      id = (await ctx.db.get(id))?.parentId ?? null;
     }
-    await walk(args.nodes as StructureNode[], rootParent, 1);
+    await walk(args.nodes as StructureNode[], rootParent, 1, above);
 
     return { created, updated, total: visited, source };
   },
@@ -1171,8 +1229,7 @@ export const structureUpsert = internalMutation({
 export const restorePage = internalMutation({
   args: { userId: v.id("users"), pageId: v.string() },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!doc || doc.userId !== args.userId) throw new Error("Not found");
+    const doc = await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
     await ctx.db.patch(args.pageId as Id<"pages">, { trashed: false, updatedAt: Date.now() });
     return { ok: true, pageId: args.pageId, title: doc.title };
   },
@@ -1188,8 +1245,7 @@ export const restorePage = internalMutation({
 export const permanentlyDeletePage = internalMutation({
   args: { userId: v.id("users"), pageId: v.string() },
   handler: async (ctx, args) => {
-    const page = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!page || page.userId !== args.userId) throw new Error("Not found");
+    const page = await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
     if (!page.trashed) {
       throw new Error("Page must be trashed before it can be permanently deleted — call pages_trash first");
     }
@@ -1210,14 +1266,13 @@ export const permanentlyDeletePage = internalMutation({
 
 /** What is in the trash, so `pages_restore` has something to aim at. */
 export const listTrash = internalQuery({
-  args: { userId: v.id("users"), limit: v.optional(v.number()) },
+  args: { userId: v.id("users"), limit: v.optional(v.number()), workspaceId: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const limit = Math.min(Math.max(args.limit ?? 50, 1), 200);
-    const rows = await ctx.db
-      .query("pages")
-      .withIndex("by_user", (q) => q.eq("userId", args.userId))
-      .take(COUNT_CAPS.pagesPerWorkspaceScan);
-    return rows
+    // wrathnote: one workspace, any member's pages (P11)
+    const ws = await readScope(ctx, args.userId, args.workspaceId);
+    const rows = ws ? await pagesInActiveWorkspace(ctx, args.userId, ws) : [];
+    const items = rows
       .filter((p) => p.trashed)
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, limit)
@@ -1228,6 +1283,7 @@ export const listTrash = internalQuery({
         updatedAt: p.updatedAt,
         isDatabaseRow: p.rowOfDatabaseId !== undefined,
       }));
+    return { items, workspace: workspaceLabel(ws) };
   },
 });
 
@@ -1236,8 +1292,7 @@ export const listTrash = internalQuery({
 export const setFavorite = internalMutation({
   args: { userId: v.id("users"), pageId: v.string(), favorite: v.boolean() },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.get(args.pageId as Id<"pages">);
-    if (!doc || doc.userId !== args.userId) throw new Error("Not found");
+    await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
     await ctx.db.patch(args.pageId as Id<"pages">, { favorite: args.favorite, updatedAt: Date.now() });
     return { ok: true, favorite: args.favorite };
   },
@@ -1248,8 +1303,7 @@ export const setFavorite = internalMutation({
 export const restoreDatabase = internalMutation({
   args: { userId: v.id("users"), dbId: v.string() },
   handler: async (ctx, args) => {
-    const doc = await ctx.db.get(args.dbId as Id<"databases">);
-    if (!doc || doc.userId !== args.userId) throw new Error("Not found");
+    const doc = await requireWrite(ctx, args.userId, "databases", args.dbId); // wrathnote: P11
     await ctx.db.patch(args.dbId as Id<"databases">, { trashed: false, updatedAt: Date.now() });
     return { ok: true, dbId: args.dbId, name: doc.name };
   },
@@ -1271,18 +1325,23 @@ async function authorNameFor(ctx: QueryCtx, userId: Id<"users">): Promise<string
   return user?.name ?? user?.email ?? "Anonim";
 }
 
-/** Page-ownership gate shared by every comment/snapshot fn below.
- *  Collapses missing-vs-forbidden into one message, as the rest of this
- *  module does — a token holder should not be able to probe for page ids. */
-async function requirePage(ctx: QueryCtx, userId: Id<"users">, pageId: string) {
-  let doc: Doc<"pages"> | null = null;
-  try {
-    doc = await ctx.db.get(pageId as Id<"pages">);
-  } catch {
-    throw new Error("Not found");
-  }
-  if (!doc || doc.userId !== userId) throw new Error("Not found");
-  return doc;
+/** wrathnote: resolving and deleting a comment is moderation: its author or the
+ *  page's creator, as in `features/comments/mutations`. On top of that the
+ *  caller must still be able to write the page, so leaving the workspace ends
+ *  it (the app does not check that) (P11). */
+async function requireModeratable(ctx: QueryCtx, userId: Id<"users">, commentId: string) {
+  const id = ctx.db.normalizeId("comments", commentId);
+  const c = id ? await ctx.db.get(id) : null;
+  if (!c) throw new Error("Not found");
+  const page = await requireWrite(ctx, userId, "pages", c.pageId);
+  if (c.userId !== userId && page.userId !== userId) throw new Error("Not found");
+  return c;
+}
+
+/** wrathnote: version history is the page creator's alone, as in `snapshots.ts`
+ *  (`requireOwned`), and they must still have access to the page (P11). */
+function assertCreator(userId: Id<"users">, page: Doc<"pages">) {
+  if (page.userId !== userId) throw new Error("Not found");
 }
 
 export const listComments = internalQuery({
@@ -1292,7 +1351,7 @@ export const listComments = internalQuery({
     includeResolved: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    await requirePage(ctx, args.userId, args.pageId);
+    await requireRead(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
     const rows = await ctx.db
       .query("comments")
       .withIndex("by_page", (q) => q.eq("pageId", args.pageId as Id<"pages">))
@@ -1324,7 +1383,7 @@ export const createComment = internalMutation({
     const text = args.text.trim();
     if (!text) throw new Error("text is required");
     if (text.length > CHAR_CAPS.commentText) throw new Error("Comment too long");
-    const page = await requirePage(ctx, args.userId, args.pageId);
+    const page = await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
     const now = Date.now();
     const commentId = await ctx.db.insert("comments", {
       userId: args.userId,
@@ -1347,10 +1406,7 @@ export const createComment = internalMutation({
 export const setCommentResolved = internalMutation({
   args: { userId: v.id("users"), commentId: v.string(), resolved: v.boolean() },
   handler: async (ctx, args) => {
-    const c = await ctx.db.get(args.commentId as Id<"comments">);
-    if (!c) throw new Error("Not found");
-    // Author OR page owner, matching the UI's moderation rule.
-    if (c.userId !== args.userId) await requirePage(ctx, args.userId, c.pageId);
+    const c = await requireModeratable(ctx, args.userId, args.commentId); // wrathnote: P11
     await ctx.db.patch(c._id, { resolved: args.resolved, updatedAt: Date.now() });
     return { ok: true, commentId: c._id, resolved: args.resolved };
   },
@@ -1359,13 +1415,14 @@ export const setCommentResolved = internalMutation({
 export const deleteComment = internalMutation({
   args: { userId: v.id("users"), commentId: v.string() },
   handler: async (ctx, args) => {
-    const c = await ctx.db.get(args.commentId as Id<"comments">);
-    if (!c) throw new Error("Not found");
-    if (c.userId !== args.userId) await requirePage(ctx, args.userId, c.pageId);
+    const c = await requireModeratable(ctx, args.userId, args.commentId); // wrathnote: P11
     await ctx.db.delete(c._id);
     return { ok: true, commentId: args.commentId };
   },
 });
+
+/** wrathnote: restore points kept per page for an author other than its creator (P11). */
+const SNAPSHOTS_PER_OTHER_AUTHOR = 10;
 
 /** Capture a page's CURRENT state as a restore point.
  *
@@ -1376,13 +1433,14 @@ async function captureSnapshot(
   ctx: MutationCtx,
   page: Doc<"pages">,
   authorName: string,
+  actorId: Id<"users">, // wrathnote: who triggered it; may not be the creator (P11)
 ): Promise<Id<"snapshots">> {
   const blocks = await readPageBlocks(ctx, page);
   const id = await ctx.db.insert("snapshots", {
     userId: page.userId,
     workspaceId: page.workspaceId,
     pageId: page._id,
-    authorId: page.userId,
+    authorId: actorId, // wrathnote: P11
     authorName,
     takenAt: Date.now(),
     title: page.title,
@@ -1392,12 +1450,17 @@ async function captureSnapshot(
     rowProps: page.rowProps,
   });
   // Same retention rule as `snapshots.create`: keep the newest N.
+  // wrathnote: per author, so one member's overwrites cannot push out the
+  // creator's restore points; fewer for non-creators, so they cannot fill the
+  // creator's version list either (P11)
+  const keep = actorId === page.userId ? COUNT_CAPS.snapshotsPerPage : SNAPSHOTS_PER_OTHER_AUTHOR;
   const recent = await ctx.db
     .query("snapshots")
     .withIndex("by_user_page", (q) => q.eq("userId", page.userId).eq("pageId", page._id))
     .order("desc")
-    .take(COUNT_CAPS.snapshotsPerPage + 10);
-  for (const stale of recent.slice(COUNT_CAPS.snapshotsPerPage)) {
+    .filter((q) => q.eq(q.field("authorId"), actorId))
+    .take(keep + 10);
+  for (const stale of recent.slice(keep)) {
     await ctx.db.delete(stale._id);
   }
   return id;
@@ -1406,7 +1469,7 @@ async function captureSnapshot(
 export const listSnapshots = internalQuery({
   args: { userId: v.id("users"), pageId: v.string(), limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
-    await requirePage(ctx, args.userId, args.pageId);
+    assertCreator(args.userId, await requireRead(ctx, args.userId, "pages", args.pageId)); // wrathnote: P11
     const limit = Math.min(Math.max(args.limit ?? 20, 1), COUNT_CAPS.snapshotsPerPage);
     const rows = await ctx.db
       .query("snapshots")
@@ -1429,12 +1492,14 @@ export const listSnapshots = internalQuery({
 export const createSnapshot = internalMutation({
   args: { userId: v.id("users"), pageId: v.string(), label: v.optional(v.string()) },
   handler: async (ctx, args) => {
-    const page = await requirePage(ctx, args.userId, args.pageId);
+    const page = await requireWrite(ctx, args.userId, "pages", args.pageId); // wrathnote: P11
+    assertCreator(args.userId, page);
     const label = (args.label ?? "").trim().slice(0, 120);
     const snapshotId = await captureSnapshot(
       ctx,
       page,
       label || (await authorNameFor(ctx, args.userId)),
+      args.userId, // wrathnote: P11
     );
     return { ok: true, snapshotId, pageId: page._id, title: page.title };
   },
@@ -1446,16 +1511,13 @@ export const createSnapshot = internalMutation({
 export const restoreSnapshot = internalMutation({
   args: { userId: v.id("users"), snapshotId: v.string() },
   handler: async (ctx, args) => {
-    let snap: Doc<"snapshots"> | null = null;
-    try {
-      snap = await ctx.db.get(args.snapshotId as Id<"snapshots">);
-    } catch {
-      throw new Error("Not found");
-    }
-    if (!snap || snap.userId !== args.userId) throw new Error("Not found");
-    const page = await requirePage(ctx, args.userId, snap.pageId);
+    // wrathnote: access to the snapshot AND its page, then creator-only (P11)
+    const snap = await requireRead(ctx, args.userId, "snapshots", args.snapshotId);
+    const page = await requireWrite(ctx, args.userId, "pages", snap.pageId);
+    assertCreator(args.userId, page);
+    if (snap.userId !== args.userId) throw new Error("Not found");
 
-    await captureSnapshot(ctx, page, "before restore");
+    await captureSnapshot(ctx, page, "before restore", args.userId);
 
     const blocks = structuredClone(snap.blocks);
     await writePageBlocks(ctx, page._id, blocks, {

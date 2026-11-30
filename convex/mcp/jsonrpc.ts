@@ -96,20 +96,26 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
   additionalProperties: false,
 });
 
+// wrathnote: every list/search covers ONE workspace and names it (P11)
+const WORKSPACE_ARG = {
+  workspaceId: { type: "string", description: "Workspace to look in, from workspaces_list. Default: the active workspace. Results never mix workspaces." },
+};
+
 const TOOLS: ToolDef[] = [
   {
     name: "pages_list",
-    description: "List pages in the user's workspace. Returns pageId, title, icon, parentId, blockCount, updatedAt + nextCursor for pagination. Use BEFORE pages_get when the user references a page by topic. Default 80/page, max 100.",
+    description: "List pages in ONE workspace: the active one unless workspaceId is given. Returns pageId, title, icon, parentId, blockCount, updatedAt + nextCursor for pagination. Use BEFORE pages_get when the user references a page by topic. Default 80/page, max 100.",
     inputSchema: obj({
       cursor: { type: "number", description: "Pagination cursor from a previous nextCursor (0-based offset)" },
       limit: { type: "number", description: "Max items per page, 1..100, default 80" },
+      ...WORKSPACE_ARG,
     }),
     annotations: { readOnlyHint: true },
   },
   {
     name: "pages_search",
-    description: "Full-text search across the user's pages by title + body. Pass a 1-200 char query. Returns up to 20 matches with id + title.",
-    inputSchema: obj({ query: { type: "string", description: "Search query" } }, ["query"]),
+    description: "Full-text search by title + body across ONE workspace: the active one unless workspaceId is given. Pass a 1-200 char query. Returns up to 20 matches with id + title.",
+    inputSchema: obj({ query: { type: "string", description: "Search query" }, ...WORKSPACE_ARG }, ["query"]),
     annotations: { readOnlyHint: true },
   },
   {
@@ -208,8 +214,8 @@ const TOOLS: ToolDef[] = [
   // ── Database surface (Notion-style: schema + rows = pages) ──────────
   {
     name: "databases_list",
-    description: "List user's databases. Returns dbId, name, icon, propertyCount, rowCount, updatedAt.",
-    inputSchema: obj({}),
+    description: "List the databases in ONE workspace: the active one unless workspaceId is given. If a shared board is missing, call workspaces_list and pass its workspaceId. Returns dbId, name, icon, propertyCount, rowCount, updatedAt.",
+    inputSchema: obj({ ...WORKSPACE_ARG }),
     annotations: { readOnlyHint: true },
   },
   {
@@ -341,23 +347,24 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: "graph_global",
-    description: "Get the WHOLE memory graph (all the user's notes + how they connect). Call this to understand the overall structure of the knowledge base, find clusters, or pick where new information belongs. Returns { nodes, edges }, highest-degree nodes first, capped by `limit`. Set includeTags:true to include #tag nodes.",
+    description: "Get the WHOLE memory graph of ONE workspace (the active one unless workspaceId is given): all its notes + how they connect. Call this to understand the overall structure of the knowledge base, find clusters, or pick where new information belongs. Returns { nodes, edges }, highest-degree nodes first, capped by `limit`. Set includeTags:true to include #tag nodes.",
     inputSchema: obj({
       limit: { type: "number", description: "Max nodes, 1..2000, default 500 (keeps highest-degree)" },
       includeTags: { type: "boolean", description: "Include #tag nodes + tag edges (default false)" },
+      ...WORKSPACE_ARG,
     }),
     annotations: { readOnlyHint: true },
   },
   {
     name: "graph_tags",
     description: "List every #tag in the knowledge base with a page count. Call this to discover how notes are categorized before filtering by tag or choosing a tag for a new note. Returns [{ tag, count }] sorted by count.",
-    inputSchema: obj({}),
+    inputSchema: obj({ ...WORKSPACE_ARG }),
     annotations: { readOnlyHint: true },
   },
   {
     name: "graph_by_tag",
     description: "List the notes carrying a given #tag. Call this when the user references a topic by tag (e.g. 'my #project notes'). Pass the tag WITHOUT the leading # (both accepted). Returns [{ pageId, title, icon }].",
-    inputSchema: obj({ tag: { type: "string", description: "Tag name, with or without leading #" } }, ["tag"]),
+    inputSchema: obj({ tag: { type: "string", description: "Tag name, with or without leading #" }, ...WORKSPACE_ARG }, ["tag"]),
     annotations: { readOnlyHint: true },
   },
   {
@@ -427,7 +434,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "trash_list",
     description: "List trashed pages, most recently trashed first. Call this before pages_restore so you can name what is recoverable, and when the user asks 'what did I delete'.",
-    inputSchema: obj({ limit: { type: "number", description: "Default 50, max 200" } }, []),
+    inputSchema: obj({ limit: { type: "number", description: "Default 50, max 200" }, ...WORKSPACE_ARG }, []),
     annotations: { readOnlyHint: true },
   },
   {
@@ -532,7 +539,7 @@ const TOOLS: ToolDef[] = [
   // ── workspaces ──
   {
     name: "workspaces_list",
-    description: "List the workspaces this user belongs to and show which one is active. New pages and databases land in the ACTIVE workspace — call this when the user names a workspace, so you can say plainly whether you are writing into the one they mean. Switching the active workspace is deliberately not exposed: a person may be looking at it.",
+    description: "List the workspaces this user belongs to and show which one is active. Top-level pages and databases land in the ACTIVE workspace, and list/search tools read it unless given a workspaceId — call this when the user names a workspace, so you can say plainly whether you are writing into the one they mean. Switching the active workspace is deliberately not exposed: a person may be looking at it.",
     inputSchema: obj({}, []),
     annotations: { readOnlyHint: true },
   },
@@ -562,6 +569,10 @@ async function dispatchTool(
   // (Convex auth context is empty for MCP since auth is bearer-
   // resolved upstream in this file). Pass the bearer-resolved
   // userId through.
+  // wrathnote: which workspace a list/search covers; absent = active (P11)
+  const workspaceId = args.workspaceId === undefined || args.workspaceId === null || args.workspaceId === ""
+    ? undefined
+    : String(args.workspaceId);
   switch (name) {
     case "pages_list": {
       // Internal returns { items, nextCursor, total } and requires
@@ -572,7 +583,7 @@ async function dispatchTool(
       const rawLimit = args.limit;
       const limit = typeof rawLimit === "number" ? Math.min(Math.max(Math.floor(rawLimit), 1), 100) : 80;
       const rows = await ctx.runQuery(internal.mcp.internal.listPages, {
-        userId, pageSize: limit, cursor,
+        userId, pageSize: limit, cursor, workspaceId, // wrathnote: P11
       });
       return textResult({
         pages: rows.items.map((p) => ({
@@ -585,16 +596,18 @@ async function dispatchTool(
         })),
         nextCursor: rows.nextCursor,
         total: rows.total,
+        workspace: rows.workspace, // wrathnote: P11
       });
     }
     case "pages_search": {
       const q = String(args.query ?? "").slice(0, 200);
       if (!q) return errResult("query is required");
       const rows = await ctx.runQuery(internal.mcp.internal.searchPages, {
-        userId, query: q, limit: 20,
+        userId, query: q, limit: 20, workspaceId, // wrathnote: P11
       });
       return textResult({
-        results: rows.map((p) => ({
+        workspace: rows.workspace, // wrathnote: P11
+        results: rows.items.map((p) => ({
           pageId: p._id,
           title: p.title,
           snippet: (p.searchText ?? "").slice(0, 200),
@@ -747,9 +760,10 @@ async function dispatchTool(
 
     // ── Database tools ─────────────────────────────────────────────
     case "databases_list": {
-      const rows = await ctx.runQuery(internal.mcp.internal.listDatabases, { userId });
+      const rows = await ctx.runQuery(internal.mcp.internal.listDatabases, { userId, workspaceId }); // wrathnote: P11
       return textResult({
-        databases: rows.map((d) => ({
+        workspace: rows.workspace, // wrathnote: P11
+        databases: rows.items.map((d) => ({
           dbId: d._id,
           name: d.name,
           icon: d.icon,
@@ -791,6 +805,7 @@ async function dispatchTool(
       // Need property id→name map so we can return rowProps keyed by NAME
       // (id is internal — the LLM has zero use for the uid).
       const db = await ctx.runQuery(internal.mcp.internal.fetchDatabase, { userId, dbId });
+      if (!db) return errResult("Database not found or unauthorized"); // wrathnote: not an empty board (P11)
       const propById = new Map<string, PropLike>();
       for (const p of (db?.properties ?? []) as Array<PropLike & { id: string }>) {
         propById.set(p.id, p);
@@ -834,7 +849,7 @@ async function dispatchTool(
       if (!pageId) return errResult("pageId is required");
       try {
         const dbId = await ctx.runMutation(internal.mcp.internal.createDatabase, {
-          userId, name, icon, properties,
+          userId, name, icon, properties, hostPageId: pageId, // wrathnote: P11
         });
         const r = await ctx.runMutation(internal.mcp.internal.embedDatabaseAs, {
           userId, pageId, dbId: String(dbId),
@@ -921,14 +936,12 @@ async function dispatchTool(
       if (!pageId) return errResult("pageId is required");
       const propsInput = (args.properties ?? {}) as Record<string, unknown>;
       try {
-        // Need the parent db schema to map name→id. Fetch the row,
-        // then its database.
-        const row = await ctx.runQuery(internal.mcp.internal.fetchPage, { userId, pageId });
-        if (!row || !row.rowOfDatabaseId) return errResult("Page is not a database row");
-        const db = await ctx.runQuery(internal.mcp.internal.fetchDatabase, {
-          userId, dbId: row.rowOfDatabaseId,
-        });
-        if (!db) return errResult("Parent database not found");
+        // Need the parent db schema to map name→id.
+        // wrathnote: row and database resolved together, so the row cannot
+        // borrow the schema of a database it does not belong to (P11)
+        const found = await ctx.runQuery(internal.mcp.internal.fetchRow, { userId, pageId });
+        if (!found) return errResult("Not found, or not a database row");
+        const { db } = found;
         const { rowProps, title } = mapPropsByName(db.properties as Array<PropLike & { id: string }>, propsInput);
         await ctx.runMutation(internal.mcp.internal.updateRow, {
           userId, rowPageId: pageId, rowProps,
@@ -980,17 +993,17 @@ async function dispatchTool(
       const rawLimit = args.limit;
       const limit = typeof rawLimit === "number" && rawLimit > 0 ? Math.floor(rawLimit) : undefined;
       const includeTags = typeof args.includeTags === "boolean" ? args.includeTags : undefined;
-      const r = await ctx.runQuery(internal.mcp.internal.graphGlobal, { userId, limit, includeTags });
+      const r = await ctx.runQuery(internal.mcp.internal.graphGlobal, { userId, limit, includeTags, workspaceId }); // wrathnote: P11
       return textResult(r);
     }
     case "graph_tags": {
-      const r = await ctx.runQuery(internal.mcp.internal.graphTags, { userId });
+      const r = await ctx.runQuery(internal.mcp.internal.graphTags, { userId, workspaceId }); // wrathnote: P11
       return textResult(r);
     }
     case "graph_by_tag": {
       const tag = String(args.tag ?? "");
       if (!tag) return errResult("tag is required");
-      const r = await ctx.runQuery(internal.mcp.internal.graphByTag, { userId, tag });
+      const r = await ctx.runQuery(internal.mcp.internal.graphByTag, { userId, tag, workspaceId }); // wrathnote: P11
       return textResult(r);
     }
     case "graph_unlinked_mentions": {
@@ -1074,7 +1087,7 @@ async function dispatchTool(
     case "trash_list": {
       try {
         const limit = typeof args.limit === "number" ? args.limit : undefined;
-        return textResult({ items: await ctx.runQuery(internal.mcp.internal.listTrash, { userId, limit }) });
+        return textResult(await ctx.runQuery(internal.mcp.internal.listTrash, { userId, limit, workspaceId })); // wrathnote: P11
       } catch (e) {
         return errResult(e instanceof Error ? e.message : "trash_list failed");
       }

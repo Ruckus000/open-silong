@@ -209,6 +209,27 @@ writing into instead.
 
 Covered by `convex/_test/mcp-collab.test.ts`.
 
+## Access and workspaces
+
+<!-- wrathnote: P11 -->
+
+Access follows workspace membership, the same as the app (`convex/mcp/access.ts`):
+
+- **Read**: any member. **Write**: owner or editor; a viewer gets `Not authorized` (403 on REST).
+- **Everyone else**: `Not found`, the same as for an id that does not exist.
+- **Rows with no `workspaceId`**: their creator only. Copies, subpages and rows made from them stay unstamped.
+- **Comments**: members read and write them; resolving or deleting is for the author or the page's creator.
+- **Snapshots**: the page's creator only. Page grants open nothing over MCP.
+
+`pages_list`, `pages_search`, `databases_list`, `trash_list`, `graph_global`,
+`graph_tags` and `graph_by_tag` cover **one** workspace and name it in
+`workspace`: the active one, or the `workspaceId` passed (`workspace_id` on
+REST). Page-anchored graph tools stay in that page's workspace. A row, copy,
+subpage, inline database or grafted tree lands in its host's workspace; only
+top-level creates use the active one.
+
+Covered by `convex/_test/mcp-membership.test.ts`.
+
 ## Cross-project ingest — `structure_upsert`
 
 The per-node tools (`pages_create`, `pages_append_markdown`) express a tree

@@ -30,7 +30,8 @@ test("trash_list surfaces trashed pages, and only those", async () => {
   await asUser.mutation(api.pages.create, { parentId: null, title: "Kept" });
 
   await t.mutation(internal.mcp.internal.trashPage, { userId, pageId: gone });
-  const items = await t.query(internal.mcp.internal.listTrash, { userId });
+  // wrathnote: the list names the workspace it covers (P11)
+  const { items } = await t.query(internal.mcp.internal.listTrash, { userId });
 
   expect(items.map((i) => i.title)).toContain("Gone");
   expect(items.map((i) => i.title)).not.toContain("Kept");
