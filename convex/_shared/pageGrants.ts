@@ -21,29 +21,43 @@ import { COUNT_CAPS } from "./limits";
 const FORBIDDEN = "Not authorized";
 const NOT_FOUND = "Not found";
 
+/** Does this grant give anything? Not when the grantee made it themself, nor
+ *  when the page's workspace is deleted (its owner could not revoke it). */
+// wrathnote: P13
+export async function grantCounts(
+  ctx: QueryCtx | MutationCtx,
+  grant: Doc<"pageGrants">,
+  page: Doc<"pages">,
+): Promise<boolean> {
+  if (grant.grantedBy === grant.userId) return false;
+  return !page.workspaceId || (await ctx.db.get(page.workspaceId)) !== null;
+}
+
 /** O(1) grant probe via `by_page_user`. Returns the grant row or null. */
 export async function readPageGrant(
   ctx: QueryCtx | MutationCtx,
-  pageId: Id<"pages">,
+  page: Doc<"pages">, // wrathnote: was the id; grantCounts needs the page (P13)
   userId: Id<"users">,
 ): Promise<Doc<"pageGrants"> | null> {
-  return await ctx.db
+  const grant = await ctx.db
     .query("pageGrants")
-    .withIndex("by_page_user", (q) => q.eq("pageId", pageId).eq("userId", userId))
+    .withIndex("by_page_user", (q) => q.eq("pageId", page._id).eq("userId", userId))
     .unique();
+  return grant && (await grantCounts(ctx, grant, page)) ? grant : null;
 }
 
-/** Read authorization for a page. True when the viewer is the owner, a
- *  member of the page's workspace, OR holds ANY grant (viewer|editor).
+/** Read authorization for a page. True when the viewer is a member of the
+ *  page's workspace, the creator of a page that has no workspace, OR holds
+ *  ANY grant (viewer|editor).
  *  Never throws — mirrors `getById`'s null-on-deny contract. */
 export async function canReadPage(
   ctx: QueryCtx | MutationCtx,
   userId: Id<"users">,
   doc: Doc<"pages">,
 ): Promise<boolean> {
-  // Owner (covers legacy unstamped rows AND is a cheap fast-path for
-  // workspace-stamped rows, where the owner is always a member too).
-  if (doc.userId === userId) return true;
+  // wrathnote: creator access covers unstamped rows only. In a workspace the
+  // creator reads as a member, and stops when they leave it (P13)
+  if (!doc.workspaceId && doc.userId === userId) return true;
   if (doc.workspaceId) {
     const m = await ctx.db
       .query("workspaceMembers")
@@ -53,8 +67,30 @@ export async function canReadPage(
       .unique();
     if (m) return true;
   }
-  const grant = await readPageGrant(ctx, doc._id, userId);
+  const grant = await readPageGrant(ctx, doc, userId);
   return !!grant;
+}
+
+/** Does the viewer pass the content-write rule below? Never throws. */
+// wrathnote: split out of requirePageWritable so comment moderation shares it (P13)
+export async function canWritePage(
+  ctx: QueryCtx | MutationCtx,
+  userId: Id<"users">,
+  doc: Doc<"pages">,
+): Promise<boolean> {
+  if (doc.workspaceId) {
+    const m = await ctx.db
+      .query("workspaceMembers")
+      .withIndex("by_user_workspace", (q) =>
+        q.eq("userId", userId).eq("workspaceId", doc.workspaceId!),
+      )
+      .unique();
+    if (m && m.role !== "viewer") return true;
+  } else if (doc.userId === userId) {
+    return true;
+  }
+  const grant = await readPageGrant(ctx, doc, userId);
+  return grant?.role === "editor";
 }
 
 /** Write gate for page CONTENT edits. Returns `{ userId, doc }` — a drop-in
@@ -74,23 +110,29 @@ export async function requirePageWritable(
   const doc = await ctx.db.get(pageId);
   if (!doc) throw new Error(NOT_FOUND);
 
-  if (doc.workspaceId) {
-    const m = await ctx.db
-      .query("workspaceMembers")
-      .withIndex("by_user_workspace", (q) =>
-        q.eq("userId", userId).eq("workspaceId", doc.workspaceId!),
-      )
-      .unique();
-    if (m && m.role !== "viewer") return { userId, doc };
-  } else if (doc.userId === userId) {
-    return { userId, doc };
-  }
-
-  const grant = await readPageGrant(ctx, pageId, userId);
-  if (grant && grant.role === "editor") return { userId, doc };
-
+  if (await canWritePage(ctx, userId, doc)) return { userId, doc };
   if (await canReadPage(ctx, userId, doc)) throw new Error(FORBIDDEN);
   throw new Error(NOT_FOUND);
+}
+
+/** Delete the grants `userId` holds on pages of `workspaceId`, one batch per
+ *  transaction. Returns the cursor to continue from, or null when done. */
+// wrathnote: called when they leave it; nothing else ends those grants (P13)
+export async function deletePageGrantsInWorkspace(
+  ctx: MutationCtx,
+  userId: Id<"users">,
+  workspaceId: Id<"workspaces">,
+  cursor: string | null,
+): Promise<string | null> {
+  const res = await ctx.db
+    .query("pageGrants")
+    .withIndex("by_user", (q) => q.eq("userId", userId))
+    .paginate({ cursor, numItems: COUNT_CAPS.pageGrantsScan });
+  for (const g of res.page) {
+    const page = await ctx.db.get(g.pageId);
+    if (page?.workspaceId === workspaceId) await ctx.db.delete(g._id);
+  }
+  return res.isDone ? null : res.continueCursor;
 }
 
 /** Best-effort delete of every grant on a page — called from

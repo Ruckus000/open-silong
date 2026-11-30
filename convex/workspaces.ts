@@ -7,12 +7,14 @@ import { requireAuth } from "./_shared/auth";
 import {
   ensurePersonalWorkspace,
   getActiveWorkspaceMutation,
+  isPersonalWorkspace,
   listMyWorkspaces,
   readActiveWorkspace,
   requireWorkspaceMember,
   slugifyWorkspaceName,
 } from "./_shared/workspace";
 import { COUNT_CAPS } from "./_shared/limits";
+import { deletePageGrantsInWorkspace } from "./_shared/pageGrants"; // wrathnote: P13
 import { rateLimit } from "./_shared/rateLimit";
 
 const NAME_MAX = 60;
@@ -245,7 +247,8 @@ export const remove = mutation({
   handler: async (ctx, { workspaceId }) => {
     const { userId, workspace, role } = await requireWorkspaceMember(ctx, workspaceId);
     if (role !== "owner") throw new Error("Only owner can delete");
-    if (workspace.isPersonal) throw new Error("Personal workspace cannot be deleted");
+    // wrathnote: was `isPersonal` truthy, which let an unflagged one through (P13)
+    if (isPersonalWorkspace(workspace)) throw new Error("Personal workspace cannot be deleted");
     // rules-allow: no-collect — one row per human member of ONE workspace.
     // Membership rows are only minted by `invites.accept` (one user per
     // owner-issued code) and by `create` (the owner); the roster surface
@@ -268,6 +271,27 @@ export const remove = mutation({
   },
 });
 
+// wrathnote: one bounded batch, then the rest in the background, so a pile of
+// grants cannot make leaving fail (P13)
+async function dropGrants(
+  ctx: MutationCtx,
+  args: { userId: Id<"users">; workspaceId: Id<"workspaces">; cursor: string | null },
+): Promise<void> {
+  const cursor = await deletePageGrantsInWorkspace(ctx, args.userId, args.workspaceId, args.cursor);
+  if (cursor) {
+    await ctx.scheduler.runAfter(0, internal.workspaces.continueDropGrants, { ...args, cursor });
+  }
+}
+
+export const continueDropGrants = internalMutation({
+  args: {
+    userId: v.id("users"),
+    workspaceId: v.id("workspaces"),
+    cursor: v.union(v.string(), v.null()),
+  },
+  handler: async (ctx, args): Promise<void> => dropGrants(ctx, args),
+});
+
 /** Member leaves a workspace. Owner cannot leave their own (must
  *  delete or transfer ownership — transfer ships in session 3). */
 export const leave = mutation({
@@ -282,6 +306,7 @@ export const leave = mutation({
       )
       .unique();
     if (member) await ctx.db.delete(member._id);
+    await dropGrants(ctx, { userId, workspaceId, cursor: null }); // wrathnote: P13
     const personal = await ensurePersonalWorkspace(ctx, userId);
     const profile = await ctx.db
       .query("userProfiles")

@@ -40,9 +40,10 @@ export function WorkspacesSection() {
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
         Workspaces keep separate sets of pages and databases. Your personal
-        workspace cannot be deleted. Owners can mint single-use invite links
-        from the <strong>Members</strong> button — anyone with the link joins
-        the workspace as an editor or viewer.
+        workspace cannot be deleted or shared. In any other workspace, owners
+        can mint single-use invite links from the <strong>Members</strong>{" "}
+        button — anyone with the link joins as an editor or viewer.
+        {/* wrathnote: personal workspaces take no invites (P13) */}
       </p>
 
       <div className="space-y-2">

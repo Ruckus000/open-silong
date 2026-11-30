@@ -93,8 +93,10 @@ export async function actorEmail(ctx: QueryCtx | MutationCtx, userId: Id<"users"
   return (u?.email as string | undefined) ?? undefined;
 }
 
-/** Resolve a doc by id and enforce `doc.userId === userId`. Throws "not
- *  found" — never leak existence. Returns the doc on success.
+/** Resolve a doc by id and enforce `doc.userId === userId` AND, for a doc in
+ *  a workspace, that the caller is still a member who may write there (every
+ *  caller is a mutation). Throws "not found" — never leak existence.
+ *  Returns the doc on success.
  *
  *  Use in place of the `getAuthUserId → throw if !userId → db.get → throw
  *  if doc.userId !== userId` triplet (was repeated in 22 sites). */
@@ -105,12 +107,11 @@ export async function requireOwned<T extends OwnedTable>(
   _table: T,
   id: Id<T>,
 ): Promise<{ userId: Id<"users">; doc: Doc<T> }> {
-  const userId = await requireAuth(ctx);
-  const doc = await ctx.db.get(id);
-  if (!doc) throw new Error("Not found");
+  // wrathnote: was creator-only, so it kept working after leaving the workspace (P13)
+  const { userId, doc } = await requireWorkspaceAccess(ctx, _table, id, { write: true });
   const ownerId = (doc as unknown as { userId: Id<"users"> }).userId;
   if (ownerId !== userId) throw new Error("Not found");
-  return { userId, doc: doc as Doc<T> };
+  return { userId, doc };
 }
 
 type WsRole = "owner" | "editor" | "viewer";

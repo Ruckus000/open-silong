@@ -2,7 +2,7 @@ import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireAuth } from "./_shared/auth";
-import { ensurePersonalWorkspace, requireWorkspaceMember } from "./_shared/workspace";
+import { ensurePersonalWorkspace, isPersonalWorkspace, requireWorkspaceMember } from "./_shared/workspace";
 import { rateLimit } from "./_shared/rateLimit";
 import { COUNT_CAPS } from "./_shared/limits";
 import { toBase64Url } from "./_shared/encoding";
@@ -26,8 +26,10 @@ export const create = mutation({
     role: v.union(v.literal("editor"), v.literal("viewer")),
   },
   handler: async (ctx, { workspaceId, role }) => {
-    const { userId, role: viewerRole } = await requireWorkspaceMember(ctx, workspaceId);
+    const { userId, workspace, role: viewerRole } = await requireWorkspaceMember(ctx, workspaceId);
     if (viewerRole !== "owner") throw new Error("Only owner can invite");
+    // wrathnote: a member reads every page of a workspace (P13)
+    if (isPersonalWorkspace(workspace)) throw new Error("Nobody can be invited to a personal workspace");
     await rateLimit(ctx, userId, { scope: "invites.create", max: 30, windowMs: 60_000 });
     const code = randomCode();
     const id = await ctx.db.insert("workspaceInvites", {
@@ -56,7 +58,7 @@ export const lookup = query({
     if (inv.acceptedAt) return { status: "used" as const };
     if (Date.now() - inv.createdAt > EXPIRY_MS) return { status: "expired" as const };
     const ws = await ctx.db.get(inv.workspaceId);
-    if (!ws) return { status: "missing" as const };
+    if (!ws || isPersonalWorkspace(ws)) return { status: "missing" as const }; // wrathnote: P13
     return {
       status: "ok" as const,
       workspaceName: ws.name,
@@ -80,6 +82,9 @@ export const accept = mutation({
     if (!inv) throw new Error("Invite not found");
     if (inv.acceptedAt) throw new Error("Invite already used");
     if (Date.now() - inv.createdAt > EXPIRY_MS) throw new Error("Invite expired");
+    // wrathnote: invites minted before the rule, or whose workspace is gone (P13)
+    const ws = await ctx.db.get(inv.workspaceId);
+    if (!ws || isPersonalWorkspace(ws)) throw new Error("Invite not found");
 
     // Idempotent membership.
     const existing = await ctx.db

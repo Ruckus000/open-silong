@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { Id, Doc } from "../../_generated/dataModel";
 import { readActiveWorkspace, rowInActiveWorkspace } from "../../_shared/workspace";
+import { canReadPage } from "../../_shared/pageGrants"; // wrathnote: P13
 
 /** Public viewers see no userId — only display name/icon. Owners see the
  *  full row so the moderation UI can resolve actorId. */
@@ -35,7 +36,8 @@ async function loadPageScope(ctx: QueryCtx, pageId: string) {
     return null;
   }
   if (!page) return null;
-  const isOwner = page.userId === userId;
+  // wrathnote: the creator of a page they can no longer read is not its owner (P13)
+  const isOwner = page.userId === userId && (await canReadPage(ctx, userId, page));
   if (!isOwner && !page.isPublic) return null;
   if (isOwner) {
     const active = await readActiveWorkspace(ctx, userId);
@@ -70,6 +72,9 @@ export const listForBlock = query({
     const rows = await ctx.db
       .query("comments")
       .withIndex("by_block", (q) => q.eq("blockId", args.blockId))
+      // wrathnote: block ids are not unique to a page. Only the checked page's
+      // comments, filtered before the cap so others can't crowd them out (P13)
+      .filter((q) => q.eq(q.field("pageId"), args.pageId))
       .take(500);
     return scope.isOwner ? rows : rows.map(publicDto);
   },
