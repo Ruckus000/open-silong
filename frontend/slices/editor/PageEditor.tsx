@@ -26,7 +26,6 @@ import { usePageHashScroll } from "./hooks/usePageHashScroll";
 import { useReadReceipt } from "./hooks/useReadReceipt";
 import { useInlineAiShortcut } from "./hooks/useInlineAiShortcut";
 import { useBlockMoveShortcut } from "./hooks/useBlockMoveShortcut";
-import { useLegacyHostRedirect, legacyHostDbIdOf } from "./hooks/useLegacyHostRedirect";
 import { handlePageDragEnd } from "./lib/pageDragEnd";
 import { adaptPageLayouts, groupBlocksIntoChunks, hasLegacyColumns } from "./lib/layoutAdapter";
 import { ColumnLayoutGroup } from "./components/ColumnLayoutGroup";
@@ -68,7 +67,7 @@ export function PageEditor({ components }: PageEditorProps = {}) {
     [outerComponents, components?.DatabaseBlock],
   );
   const { id } = useParams<{ id: string }>();
-  const { updatePage, pushRecent, addBlock, childrenOf, getDatabase } = useEditorAdapter();
+  const { updatePage, pushRecent, addBlock, childrenOf } = useEditorAdapter();
   const fullPageRaw = useFullPage(id ?? null);
   // Virtualize legacy `columns2..5` blocks into the new layout-primitive
   // shape on every read. Writes through the store persist the flattened
@@ -121,9 +120,6 @@ export function PageEditor({ components }: PageEditorProps = {}) {
     if (!target) return;
     refs.current.get(target.id)?.focus();
   }, []);
-
-  const legacyHostDbId = legacyHostDbIdOf(page);
-  useLegacyHostRedirect(legacyHostDbId, page?.id, getDatabase);
 
   // Memoized so these O(blocks) passes + the block-order array identity don't
   // churn on unrelated re-renders (shareOpen/historyOpen toggles, parent
@@ -192,8 +188,8 @@ export function PageEditor({ components }: PageEditorProps = {}) {
   };
 
   const subpages = childrenOf(page.id);
-  const fullPageDb = legacyHostDbId ? getDatabase(legacyHostDbId) : null;
-  if (fullPageDb && !fullPageDb.trashed) return null;
+  // wrathnote: `databaseHostFor` lists every embedded database, so it can't mean
+  // "this page IS a database". No redirect and no full-page mode here (P11).
 
   return (
     <EditorComponentsProvider value={componentsValue}>
@@ -226,7 +222,7 @@ export function PageEditor({ components }: PageEditorProps = {}) {
           <div
             className={cn(
               "mx-auto px-4 sm:px-6 md:px-12",
-              fullPageDb || page.fullWidth ? "max-w-none" : "max-w-3xl",
+              page.fullWidth ? "max-w-none" : "max-w-3xl",
               // relative + z-10 lifts content above the cover banner —
               // cover wrapper has position:relative so it paints at
               // step 6 of CSS stacking; without this lift the title/
@@ -238,7 +234,7 @@ export function PageEditor({ components }: PageEditorProps = {}) {
               page.smallText && "text-[14px]",
             )}
           >
-            <PageTitle page={page} fullPageDb={fullPageDb} firstBlockRef={refs} />
+            <PageTitle page={page} fullPageDb={null} firstBlockRef={refs} />
 
             {page.rowOfDatabaseId && <RowPropertiesPanel page={page} />}
 
@@ -270,26 +266,22 @@ export function PageEditor({ components }: PageEditorProps = {}) {
                 </SortableContext>
               </DndContext>
 
-              {!fullPageDb && (
-                <>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={async () => {
-                      const newId = await addBlock(page.id, page.blocks.length - 1);
-                      setTimeout(() => document.querySelector<HTMLElement>(`[data-block-id="${newId}"]`)?.focus(), 0);
-                    }}
-                    className="mt-2 h-auto px-0 py-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
-                  >
-                    + Add block
-                  </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={async () => {
+                  const newId = await addBlock(page.id, page.blocks.length - 1);
+                  setTimeout(() => document.querySelector<HTMLElement>(`[data-block-id="${newId}"]`)?.focus(), 0);
+                }}
+                className="mt-2 h-auto px-0 py-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+              >
+                + Add block
+              </Button>
 
-                  <Subpages page={page} subpages={subpages} />
-                  <BacklinksPanel pageId={page.id} />
-                  <LocalGraphPanel pageId={page.id} />
-                  <PageCommentsPanel pageId={page.id} />
-                </>
-              )}
+              <Subpages page={page} subpages={subpages} />
+              <BacklinksPanel pageId={page.id} />
+              <LocalGraphPanel pageId={page.id} />
+              <PageCommentsPanel pageId={page.id} />
             </div>
           </div>
         </div>

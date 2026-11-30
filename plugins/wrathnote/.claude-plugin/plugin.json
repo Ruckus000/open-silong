@@ -1,0 +1,16 @@
+{
+  "name": "wrathnote",
+  "version": "0.1.0",
+  "description": "Connect Claude Code to your WrathNote workspace over MCP: search, read and edit pages and databases.",
+  "author": { "name": "WrathNote" },
+  "keywords": ["wrathnote", "notes", "mcp"],
+  "userConfig": {
+    "api_token": {
+      "type": "string",
+      "title": "WrathNote script token",
+      "description": "Your nsn_ token from WrathNote Settings → Script tokens. Sent as a Bearer header to the MCP endpoint.",
+      "required": true,
+      "sensitive": true
+    }
+  }
+}
