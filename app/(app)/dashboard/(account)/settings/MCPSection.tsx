@@ -81,16 +81,6 @@ const CHATGPT_GROUPS: Group[] = [
   },
 ];
 
-const CLAUDE_WEB_GROUPS: Group[] = [
-  {
-    title: "Custom Connector (claude.ai → Settings → Connectors)",
-    fields: [
-      { label: "Name", value: "WrathNote", copyable: true },
-      { label: "Remote MCP server URL", value: MCP, copyable: true },
-    ],
-  },
-];
-
 const formatTime = (ms: number | null): string => {
   if (!ms) return "—";
   return new Date(ms).toLocaleString("en-US", {
@@ -257,6 +247,9 @@ function ChatGPTTab() {
 }
 
 function ClaudeTab() {
+  // wrathnote: Claude Code plugin install commands (P8)
+  const claudeCodeCommands = `/plugin marketplace add Ruckus000/open-silong
+/plugin install wrathnote@wrathnote`;
   const desktopJson = `{
   "mcpServers": {
     "silong": {
@@ -273,22 +266,31 @@ function ClaudeTab() {
 }`;
   return (
     <div className="space-y-6">
-      <div className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
-        Claude has two products:{" "}
-        <strong className="text-foreground">claude.ai (web)</strong> uses an OAuth flow like ChatGPT;{" "}
-        <strong className="text-foreground">Claude Desktop</strong> uses a JSON config + stdio bridge.
+      {/* wrathnote: Claude can't use this server's OAuth (ChatGPT redirect hosts only, no
+          dynamic client registration), so the Claude tab points to script tokens and the
+          Claude Code plugin instead of a claude.ai OAuth connector (P8). */}
+      <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-xs text-foreground/90">
+        <p>
+          <strong>Claude connects with a script token, not OAuth.</strong> WrathNote&apos;s OAuth
+          sign-in only works for ChatGPT, so a claude.ai custom connector can&apos;t connect. Issue an
+          nsn_ token in <strong>Script tokens</strong> (settings sidebar) and use it with Claude Code
+          or Claude Desktop below.
+        </p>
       </div>
 
       <section className="space-y-3">
-        <p className="text-sm font-semibold">Claude.ai (web) — OAuth</p>
-        <Step n={1} title="claude.ai → Settings → Connectors → Add custom connector" />
-        <div className="grid gap-3">
-          {CLAUDE_WEB_GROUPS.map((g) => <GroupCard key={g.title} group={g} />)}
-        </div>
-        <Step n={2} title="Click Connect → Allow">
+        <p className="text-sm font-semibold">Claude Code — WrathNote plugin</p>
+        <Step n={1} title="Issue a script token">
+          <p>Settings → <strong>Script tokens</strong>. Copy it; it&apos;s shown once.</p>
+        </Step>
+        <Step n={2} title="Install the plugin in Claude Code">
+          <p>Claude Code asks for the token when the plugin is enabled and stores it securely.</p>
+        </Step>
+        <CopySnippet title="In Claude Code" code={claudeCodeCommands} />
+        <Step n={3} title="Restart Claude Code">
           <p>
-            Claude auto-discovers <code>/.well-known/oauth-authorization-server</code>, then bounces to
-            the WrathNote consent page. After Allow, the token is valid for 1 year.
+            Run <code>/mcp</code> and check that <code>wrathnote</code> is connected. To change the
+            token later: <code>/plugin configure wrathnote@wrathnote</code>.
           </p>
         </Step>
       </section>
@@ -395,7 +397,8 @@ export function MCPSection() {
       <section className="space-y-2">
         <h3 className="text-sm font-semibold">My OAuth tokens</h3>
         <p className="text-xs text-muted-foreground">
-          Tokens from the OAuth flow (ChatGPT / Claude.ai web). For nsn_ script tokens (Cursor /
+          {/* wrathnote: OAuth is ChatGPT-only; Claude uses script tokens (P8) */}
+          Tokens from the OAuth flow (ChatGPT). For nsn_ script tokens (Claude Code / Cursor /
           Claude Desktop / curl), open the <strong>Script tokens</strong> tab in the sidebar.
         </p>
         {rows === undefined ? (

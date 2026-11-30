@@ -32,6 +32,7 @@ Upstream: security fixes reported privately to the maintainer (status: draft, ow
 | P5 | Fully English: every Indonesian user-facing string translated, and the tests that assert them updated. Gate literals are now "Not authorized" / "Not signed in" / "Not found". AI trigger phrases users type in Indonesian stay, marked `wrathnote: id-ok`. | 31 files + 8 tests, plus `frontend/shared/components/DemoRibbon.tsx` | landed | none |
 | P6 | English-text merge gate: `scripts/wrathnote-check-english.mjs` (scans `.ts .tsx .js .jsx .mjs .cjs` under `app frontend convex scripts`; the `id-ok` marker counts only in comments), its vitest file, and `.github/workflows/wrathnote-english.yml`. Branch protection on `main` requires the checks `english` and `rules · typecheck · test · build`. | 3 files + GitHub setting | landed (branch protection: planned, needs owner OK) | none |
 | P7 | Agent guardrails for this fork: this file and `CLAUDE.local.md`. | `WRATHNOTE.md`, `CLAUDE.local.md` | landed | none |
+| P8 | Claude Code plugin + marketplace. This repo is a plugin marketplace (`/plugin marketplace add Ruckus000/open-silong`); the `wrathnote` plugin points Claude Code at the production `/mcp` endpoint and sends the user's `nsn_` script token (a sensitive plugin option, not stored in the repo) as a Bearer header. Bearer, because Claude can't use the OAuth flow: it allows ChatGPT redirect hosts only and has no dynamic client registration. Settings → MCP's Claude tab now points to script tokens and the plugin instead of a claude.ai OAuth connector that can't connect. The JSON files carry no marker (no comments in JSON); the marker is in the plugin README. | `.claude-plugin/marketplace.json`, `plugins/wrathnote/**`, `app/(app)/dashboard/(account)/settings/MCPSection.tsx` | landed | none |
 | P9 | MCP select values. `databases_create*` stored options as `{id, value}` and rows as raw labels; the app renders `{id, name, color}` and matches by option id, so pills were blank and boards were empty. Options and values are now translated at the MCP boundary, unknown labels are refused, and `databases_set_schema` also adds/recolors options and repairs rows written before the fix. | `convex/mcp/selectValues.ts` + test, `convex/mcp/jsonrpc.ts`, `convex/mcp/internal.ts`, `convex/_test/mcp-select-values.test.ts` | landed | none |
 | P10 | Board lanes. A board can split into lanes by a second select property (View options, "Lanes by"), e.g. Status columns with one lane per Owner. Board cards wrap titles, hide empty properties and the default page icon, and can show text properties. | `frontend/slices/databases/views/board/{BoardLanes.tsx,lanes.ts}` + test, `BoardCard.tsx`, `BoardView.tsx`, `view-options/cards.tsx`, `frontend/shared/types/domain.ts`, `databaseActions/{db,properties}.ts`, `database-json/lib/serialize/remap.ts` | landed | none |
 
@@ -65,6 +66,10 @@ When upstream ships an equivalent of a patch, drop our copy at the next sync and
   on Preview builds makes `setup-auth` and `convex deploy` run against production, or fail there.
 - `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY`: `openssl rand -hex 32`.
 - **Do not** set `NEXT_PUBLIC_DEMO`.
+- **Preview deployments are off** (project setting `previewDeploymentsDisabled`, set 2026-11-29).
+  Preview builds have no Convex env (the deploy key is Production-only), so every PR preview
+  failed at build. PRs are checked by GitHub CI instead. To turn previews back on, first give the
+  Preview environment `NEXT_PUBLIC_CONVEX_URL` for the dev deployment.
 
 **Not used**: `docker-compose.yml`, `scripts/install-pre-push.sh` (the Vercel build deploys
 Convex), `EMAIL_INBOUND_*`, `MCP_API_KEY` / `MCP_USER_ID` fallback realm tokens (per-user
