@@ -25,7 +25,7 @@ import type { ActionCtx } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
 import { sha256Hex } from "../_shared/hash";
 import { markdownToBlocks } from "../_shared/markdown";
-import { decodeSelect, encodeSelect, isSelectType, normalizeOptions, type PropLike, type SelectOption } from "./selectValues";
+import { decodeSelect, encodeValue, isSelectType, normalizeOptions, type PropLike, type SelectOption } from "./selectValues";
 import { pageMetaOf } from "../_shared/pageContent";
 
 const PROTOCOL_VERSION = "2024-11-05";
@@ -274,8 +274,8 @@ const TOOLS: ToolDef[] = [
     annotations: { destructiveHint: false, idempotentHint: true },
   },
   {
-    name: "databases_set_schema",
-    description: "Add new properties to a database, or add options to / recolor the options of an existing select, multi_select or status property (merge — never removes). `properties` keyed by NAME, same shape as databases_create. An option is a label or { name, color }; colors: gray, brown, orange, yellow, green, blue, purple, pink, red. Also repairs rows that hold an option label instead of an option id.",
+    name: "databases_set_schema", // wrathnote: options (P9), date repair (P14)
+    description: "Add new properties to a database, or add options to / recolor the options of an existing select, multi_select or status property (merge — never removes). `properties` keyed by NAME, same shape as databases_create. An option is a label or { name, color }; colors: gray, brown, orange, yellow, green, blue, purple, pink, red. Also repairs rows that hold an option label instead of an option id, or a date as plain text.",
     inputSchema: obj({
       dbId: { type: "string" },
       properties: { type: "object", additionalProperties: true },
@@ -289,8 +289,8 @@ const TOOLS: ToolDef[] = [
     annotations: { destructiveHint: true, idempotentHint: true },
   },
   {
-    name: "database_rows_create",
-    description: "Insert a row into a database. `properties` is keyed by property NAME (case-sensitive, matches databases_get). Values are coerced to the property type. Returns the new pageId of the row.",
+    name: "database_rows_create", // wrathnote: date forms (P14)
+    description: "Insert a row into a database. `properties` is keyed by property NAME (case-sensitive, matches databases_get). Dates: \"YYYY-MM-DD\", \"YYYY-MM-DDTHH:mm\" (no timezone), or { date, end?, time?, endTime? }; null clears. Values are coerced to the property type. Returns the new pageId of the row.",
     inputSchema: obj({
       dbId: { type: "string" },
       properties: {
@@ -302,13 +302,13 @@ const TOOLS: ToolDef[] = [
     annotations: { destructiveHint: false, idempotentHint: false },
   },
   {
-    name: "database_rows_update",
+    name: "database_rows_update", // wrathnote: date forms (P14)
     description: "Patch property values on an existing row. Pass only the properties you want to change. Other properties remain. Use pageId from databases_rows.",
     inputSchema: obj({
       pageId: { type: "string" },
       properties: {
         type: "object",
-        description: 'By NAME. Partial update.',
+        description: 'By NAME. Partial update. Same value forms as database_rows_create; a date is replaced whole.',
         additionalProperties: true,
       },
     }, ["pageId", "properties"]),
@@ -1305,7 +1305,7 @@ function mapPropsByName(
     if (prop.id === titleProp?.id) {
       title = String(value ?? "");
     } else {
-      rowProps[prop.id] = encodeSelect(prop, value); // wrathnote: label -> option id (P9)
+      rowProps[prop.id] = encodeValue(prop, value); // wrathnote: label -> option id (P9), date -> object (P14)
     }
   }
   return { rowProps, title };

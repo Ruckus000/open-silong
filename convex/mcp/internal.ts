@@ -27,7 +27,7 @@ import {
 import { regenAllBlockIds, type BlockLike } from "../_shared/blocks";
 import { CHAR_CAPS, COUNT_CAPS } from "../_shared/limits";
 import { uid } from "../_shared/uid";
-import { encodeSelect, isSelectType, type PropLike } from "./selectValues";
+import { encodeValue, isSelectType, needsRepair, type PropLike } from "./selectValues";
 // Static import — dynamic `await import("../_shared/markdown")` throws
 // "dynamic module import unsupported" inside Convex internal mutations.
 import { markdownToBlocks } from "../_shared/markdown";
@@ -471,12 +471,13 @@ export const updateRow = internalMutation({
 
 // wrathnote: rows written over MCP before P9 hold option LABELS, which match no
 // option in the app. Rewrites them to option ids, one bounded page at a time.
+// Dates written before P14 are plain text; those become date objects.
 const REPAIR_BATCH = 200;
 export const repairSelectRows = internalMutation({
   args: { userId: v.id("users"), dbId: v.string(), offset: v.number() },
   handler: async (ctx, args) => {
     const db = await requireWrite(ctx, args.userId, "databases", args.dbId); // wrathnote: P12
-    const props = (db.properties as Array<PropLike & { id: string }>).filter((p) => isSelectType(p.type));
+    const props = (db.properties as Array<PropLike & { id: string }>).filter((p) => isSelectType(p.type) || p.type === "date"); // wrathnote: P14
     const end = args.offset + REPAIR_BATCH;
     let repaired = 0;
     for (const rowId of db.rowIds.slice(args.offset, end)) {
@@ -487,9 +488,9 @@ export const repairSelectRows = internalMutation({
       let changed = false;
       for (const p of props) {
         const cur = next[p.id];
-        if (cur === undefined || cur === null || cur === "") continue;
+        if (!needsRepair(p, cur)) continue;
         let enc: unknown;
-        try { enc = encodeSelect(p, cur); } catch { continue; } // unknown label: leave it as is
+        try { enc = encodeValue(p, cur); } catch { continue; } // unknown label or unreadable date: leave it as is
         if (JSON.stringify(enc) !== JSON.stringify(cur)) { next[p.id] = enc; changed = true; }
       }
       if (!changed) continue;

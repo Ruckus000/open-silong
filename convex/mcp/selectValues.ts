@@ -79,3 +79,41 @@ export function decodeSelect(prop: PropLike, value: unknown): unknown {
   };
   return Array.isArray(value) ? value.map(one) : one(value);
 }
+
+// wrathnote: P14. Dates over MCP. The app reads {date, end?, time?, endTime?}
+// (YYYY-MM-DD, 24h HH:mm, no timezone) and shows a plain string as "Empty".
+const isDay = (v: unknown): v is string => {
+  const m = typeof v === "string" && /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); // rolls 02-30 into March
+  return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+};
+const isTime = (v: unknown) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+const DATE_PARTS = new Map<string, (v: unknown) => boolean>([
+  ["date", isDay], ["end", isDay], ["time", isTime], ["endTime", isTime],
+]);
+
+const encodeDate = (prop: PropLike, value: unknown): Record<string, unknown> => {
+  // An offset or Z is refused, not dropped: it would move the wall-clock time.
+  const m = typeof value === "string" && /^(\S{10})(?:[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?)?$/.exec(value);
+  const raw = m ? { date: m[1], time: m[2] } : value;
+  const parts = raw && typeof raw === "object" && !Array.isArray(raw)
+    ? Object.entries(raw).filter(([, v]) => v !== undefined && v !== null && v !== "")
+    : [];
+  if (!parts.some(([k]) => k === "date") || !parts.every(([k, v]) => DATE_PARTS.get(k)?.(v))) {
+    throw new Error(`"${prop.name}" cannot store ${JSON.stringify(value)} as a date. Use "YYYY-MM-DD", "YYYY-MM-DDTHH:mm" (no timezone), or { date, end?, time?, endTime? } with days as YYYY-MM-DD and times as HH:mm.`);
+  }
+  return Object.fromEntries(parts);
+};
+
+/** Caller's value to stored value, for any property type. */
+export function encodeValue(prop: PropLike, value: unknown): unknown {
+  if (prop.type !== "date") return encodeSelect(prop, value);
+  return value === undefined || value === null || value === "" ? null : encodeDate(prop, value);
+}
+
+/** Whether databases_set_schema should rewrite a stored value. A date is only
+ *  wrong when it is text; an object came from the app and is left alone. */
+export const needsRepair = (prop: PropLike, value: unknown): boolean =>
+  value !== undefined && value !== null && value !== ""
+  && (isSelectType(prop.type) || (prop.type === "date" && typeof value === "string"));
