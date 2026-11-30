@@ -73,6 +73,11 @@ async function join(t: T, owner: Person, ws: Id<"workspaces">, who: Person, role
   await who.asUser.mutation(api.invites.accept, { code });
 }
 
+/** A guest in someone's personal workspace. Stored directly: the app may refuse
+ *  such an invite, but a membership from before that rule still counts. */
+const guest = (t: T, workspaceId: Id<"workspaces">, who: Person, role: "editor" | "viewer") =>
+  t.run((ctx) => ctx.db.insert("workspaceMembers", { workspaceId, userId: who.userId, role, joinedAt: 1 }));
+
 async function world() {
   const t = testCtx();
   const owner = await person(t, "owner");
@@ -500,7 +505,7 @@ describe("unstamped rows stay creator-only", () => {
     const w = await world();
     const page = await legacyPage(w.t, w.owner.userId, "Unstamped");
     const db = await legacyDb(w.t, w.owner.userId, "UnstampedDb");
-    await join(w.t, w.owner, w.owner.personal, w.stranger, "editor"); // the app allows this invite
+    await guest(w.t, w.owner.personal, w.stranger, "editor");
     const scope = { workspaceId: w.owner.personal };
     for (const [tool, args] of Object.entries({ ...LISTS, pages_search: { query: "Unstamped" } })) {
       expect((await w.stranger.call(tool, { ...args, ...scope })).text, tool).not.toContain("Unstamped");
@@ -552,7 +557,7 @@ describe("unstamped rows stay creator-only", () => {
   test("a guest's own unstamped pages do not show up in someone else's personal workspace", async () => {
     const w = await world();
     await legacyPage(w.t, w.stranger.userId, "GuestOwn");
-    await join(w.t, w.owner, w.owner.personal, w.stranger, "editor");
+    await guest(w.t, w.owner.personal, w.stranger, "editor");
     const r = await w.stranger.call("pages_search", { query: "GuestOwn", workspaceId: w.owner.personal });
     expect(r.json.results).toEqual([]);
   });
@@ -752,7 +757,7 @@ describe("planted references, acted on by the owner's own token", () => {
     const before = JSON.stringify(await get(w.t, w.row));
     const run = () => w.editor.call("databases_set_schema", { dbId: w.db, properties: { Extra: { type: "text" } } });
     expect((await run()).json.rowsRepaired).toBe(0); // not a member of the row's workspace
-    await join(w.t, w.owner, w.owner.personal, w.editor, "viewer");
+    await guest(w.t, w.owner.personal, w.editor, "viewer");
     expect((await run()).json.rowsRepaired).toBe(0); // only a viewer there
     expect(JSON.stringify(await get(w.t, w.row))).toBe(before);
   });
@@ -866,7 +871,7 @@ describe("unstamped pages beside a personal workspace", () => {
   test("with a guest in that workspace they are different audiences", async () => {
     const w = await world();
     const page = await legacyPage(w.t, w.owner.userId, `${PRIVATE}Imported`);
-    await join(w.t, w.owner, w.owner.personal, w.stranger, "viewer");
+    await guest(w.t, w.owner.personal, w.stranger, "viewer");
     const dbId = await personalDb(w);
     expect((await w.owner.call("pages_embed_database", { pageId: page, dbId })).text).toMatch(/not found/i);
     const before = await dump(w.t);
