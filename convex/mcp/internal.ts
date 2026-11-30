@@ -23,6 +23,7 @@ import {
 import { regenAllBlockIds, type BlockLike } from "../_shared/blocks";
 import { CHAR_CAPS, COUNT_CAPS } from "../_shared/limits";
 import { uid } from "../_shared/uid";
+import { encodeSelect, isSelectType, type PropLike } from "./selectValues";
 // Static import — dynamic `await import("../_shared/markdown")` throws
 // "dynamic module import unsupported" inside Convex internal mutations.
 import { markdownToBlocks } from "../_shared/markdown";
@@ -403,6 +404,37 @@ export const updateRow = internalMutation({
     const merged = { ...(doc.rowProps ?? {}), ...(args.rowProps ?? {}) };
     await ctx.db.patch(args.rowPageId as Id<"pages">, { rowProps: merged, updatedAt: Date.now() });
     return { ok: true };
+  },
+});
+
+// wrathnote: rows written over MCP before P9 hold option LABELS, which match no
+// option in the app. Rewrites them to option ids, one bounded page at a time.
+const REPAIR_BATCH = 200;
+export const repairSelectRows = internalMutation({
+  args: { userId: v.id("users"), dbId: v.string(), offset: v.number() },
+  handler: async (ctx, args) => {
+    const db = await ctx.db.get(args.dbId as Id<"databases">);
+    if (!db || db.userId !== args.userId) throw new Error("Not found");
+    const props = (db.properties as Array<PropLike & { id: string }>).filter((p) => isSelectType(p.type));
+    const end = args.offset + REPAIR_BATCH;
+    let repaired = 0;
+    for (const rowId of db.rowIds.slice(args.offset, end)) {
+      const row = await ctx.db.get(rowId as Id<"pages">);
+      if (!row || row.userId !== args.userId) continue;
+      const next: Record<string, unknown> = { ...(row.rowProps ?? {}) };
+      let changed = false;
+      for (const p of props) {
+        const cur = next[p.id];
+        if (cur === undefined || cur === null || cur === "") continue;
+        let enc: unknown;
+        try { enc = encodeSelect(p, cur); } catch { continue; } // unknown label: leave it as is
+        if (JSON.stringify(enc) !== JSON.stringify(cur)) { next[p.id] = enc; changed = true; }
+      }
+      if (!changed) continue;
+      await ctx.db.patch(row._id, { rowProps: next });
+      repaired++;
+    }
+    return { repaired, next: end < db.rowIds.length ? end : null };
   },
 });
 

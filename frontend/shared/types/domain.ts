@@ -459,6 +459,8 @@ export interface DatabaseViewConfig {
   boardHideEmptyGroups?: boolean;
   /** Property id used to color cards (select/status). */
   boardColorByProp?: string;
+  /** wrathnote: property id that splits the board into lanes (P10). */
+  boardLaneBy?: string;
   /** Persisted column order (option ids). The trailing `null` slot for
    *  "no value" is implicit — included if explicitly listed. */
   boardColumnOrder?: string[];

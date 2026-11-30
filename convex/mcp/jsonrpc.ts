@@ -25,6 +25,7 @@ import type { ActionCtx } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
 import { sha256Hex } from "../_shared/hash";
 import { markdownToBlocks } from "../_shared/markdown";
+import { decodeSelect, encodeSelect, isSelectType, normalizeOptions, type PropLike, type SelectOption } from "./selectValues";
 import { pageMetaOf } from "../_shared/pageContent";
 
 const PROTOCOL_VERSION = "2024-11-05";
@@ -268,7 +269,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: "databases_set_schema",
-    description: "Add new properties to a database (merge — does not remove existing). `properties` keyed by NAME, same shape as databases_create.",
+    description: "Add new properties to a database, or add options to / recolor the options of an existing select, multi_select or status property (merge — never removes). `properties` keyed by NAME, same shape as databases_create. An option is a label or { name, color }; colors: gray, brown, orange, yellow, green, blue, purple, pink, red. Also repairs rows that hold an option label instead of an option id.",
     inputSchema: obj({
       dbId: { type: "string" },
       properties: { type: "object", additionalProperties: true },
@@ -790,14 +791,15 @@ async function dispatchTool(
       // Need property id→name map so we can return rowProps keyed by NAME
       // (id is internal — the LLM has zero use for the uid).
       const db = await ctx.runQuery(internal.mcp.internal.fetchDatabase, { userId, dbId });
-      const idToName = new Map<string, string>();
-      for (const p of (db?.properties ?? []) as Array<{ id: string; name: string }>) {
-        idToName.set(p.id, p.name);
+      const propById = new Map<string, PropLike>();
+      for (const p of (db?.properties ?? []) as Array<PropLike & { id: string }>) {
+        propById.set(p.id, p);
       }
       const remap = (props: Record<string, unknown>): Record<string, unknown> => {
         const out: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(props ?? {})) {
-          out[idToName.get(k) ?? k] = v;
+          const prop = propById.get(k);
+          out[prop?.name ?? k] = prop ? decodeSelect(prop, v) : v; // wrathnote: option id -> label (P9)
         }
         return out;
       };
@@ -864,11 +866,24 @@ async function dispatchTool(
         const db = await ctx.runQuery(internal.mcp.internal.fetchDatabase, { userId, dbId });
         if (!db) return errResult("Database not found or unauthorized");
         const existingNames = new Set((db.properties ?? []).map((p: { name: string }) => p.name));
-        const merged = [...db.properties, ...newProps.filter((p) => !existingNames.has(p.name))];
+        // wrathnote: merge options into existing select properties, then point
+        // rows that hold a label at the matching option id (P9)
+        const existing = (db.properties ?? []).map((p: PropLike) => isSelectType(p.type) && p.options
+          ? { ...p, options: normalizeOptions(rawOptions(args.properties, p.name), p.options) }
+          : p);
+        const merged = [...existing, ...newProps.filter((p) => !existingNames.has(p.name))];
         await ctx.runMutation(internal.mcp.internal.updateDatabase, {
           userId, dbId, patch: { properties: merged },
         });
-        return textResult({ ok: true, dbId, propertyCount: merged.length });
+        let rowsRepaired = 0;
+        for (let offset: number | null = 0; offset !== null;) {
+          const r: { repaired: number; next: number | null } = await ctx.runMutation(
+            internal.mcp.internal.repairSelectRows, { userId, dbId, offset },
+          );
+          rowsRepaired += r.repaired;
+          offset = r.next;
+        }
+        return textResult({ ok: true, dbId, propertyCount: merged.length, rowsRepaired });
       } catch (e) {
         return errResult(e instanceof Error ? e.message : String(e));
       }
@@ -892,7 +907,7 @@ async function dispatchTool(
       try {
         const db = await ctx.runQuery(internal.mcp.internal.fetchDatabase, { userId, dbId });
         if (!db) return errResult("Database not found or unauthorized");
-        const { rowProps, title } = mapPropsByName(db.properties as Array<{ id: string; name: string; type: string }>, propsInput);
+        const { rowProps, title } = mapPropsByName(db.properties as Array<PropLike & { id: string }>, propsInput);
         const rowId = await ctx.runMutation(internal.mcp.internal.createRow, {
           userId, dbId, rowProps, title,
         });
@@ -914,7 +929,7 @@ async function dispatchTool(
           userId, dbId: row.rowOfDatabaseId,
         });
         if (!db) return errResult("Parent database not found");
-        const { rowProps, title } = mapPropsByName(db.properties as Array<{ id: string; name: string; type: string }>, propsInput);
+        const { rowProps, title } = mapPropsByName(db.properties as Array<PropLike & { id: string }>, propsInput);
         await ctx.runMutation(internal.mcp.internal.updateRow, {
           userId, rowPageId: pageId, rowProps,
         });
@@ -1231,39 +1246,42 @@ const ALLOWED_PROP_TYPES = new Set([
   "checkbox", "url", "email", "phone",
 ]);
 
-function buildPropertiesArray(input: unknown): Array<{ id: string; name: string; type: string; options?: Array<{ id: string; value: string }> }> {
+function buildPropertiesArray(input: unknown): Array<{ id: string; name: string; type: string; options?: SelectOption[] }> {
   if (!input || typeof input !== "object") return [];
-  const out: Array<{ id: string; name: string; type: string; options?: Array<{ id: string; value: string }> }> = [];
+  const out: Array<{ id: string; name: string; type: string; options?: SelectOption[] }> = [];
   for (const [name, spec] of Object.entries(input as Record<string, unknown>)) {
     const s = spec as { type?: string; options?: unknown };
     const rawType = String(s?.type ?? "text").toLowerCase();
     const type = TYPE_ALIASES[rawType] ?? rawType;
     if (!ALLOWED_PROP_TYPES.has(type)) continue; // silently skip unknown types
-    const prop: { id: string; name: string; type: string; options?: Array<{ id: string; value: string }> } = {
+    const prop: { id: string; name: string; type: string; options?: SelectOption[] } = {
       id: crypto.randomUUID().slice(0, 12),
       name,
       type,
     };
-    if (Array.isArray(s.options) && (type === "select" || type === "multi_select" || type === "status")) {
-      prop.options = s.options.map((opt) => ({
-        id: crypto.randomUUID().slice(0, 8),
-        value: String(opt),
-      }));
-    }
+    // wrathnote: store options in the app's {id, name, color} shape (P9)
+    if (Array.isArray(s.options) && isSelectType(type)) prop.options = normalizeOptions(s.options);
     out.push(prop);
   }
   return out;
+}
+
+/** The caller's options before normalization, so a bare label doesn't reset an
+ *  existing option's color to gray on merge. */
+function rawOptions(input: unknown, name: string): unknown[] {
+  const opts = (input as Record<string, { options?: unknown }> | undefined)?.[name]?.options;
+  return Array.isArray(opts) ? opts : [];
 }
 
 /** Convert caller-supplied { propName: value } map into the internal
  *  `rowProps` shape keyed by property id. Title goes to a separate
  *  return field since it's stored on the page row, not in rowProps. */
 function mapPropsByName(
-  schema: Array<{ id: string; name: string; type: string }>,
+  schema: Array<PropLike & { id: string }>,
   inputByName: Record<string, unknown>,
 ): { rowProps: Record<string, unknown>; title?: string } {
-  const nameToProp = new Map<string, { id: string; type: string }>();
-  for (const p of schema) nameToProp.set(p.name, { id: p.id, type: p.type });
+  const nameToProp = new Map<string, PropLike & { id: string }>();
+  for (const p of schema) nameToProp.set(p.name, p);
   // First text property is the title field by convention.
   const titleProp = schema.find((p) => p.type === "text");
   const rowProps: Record<string, unknown> = {};
@@ -1274,7 +1292,7 @@ function mapPropsByName(
     if (prop.id === titleProp?.id) {
       title = String(value ?? "");
     } else {
-      rowProps[prop.id] = value;
+      rowProps[prop.id] = encodeSelect(prop, value); // wrathnote: label -> option id (P9)
     }
   }
   return { rowProps, title };

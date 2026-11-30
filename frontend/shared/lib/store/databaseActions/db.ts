@@ -106,6 +106,7 @@ export function useDbCrud({ databaseMap }: Args) {
         dashboardBreakdowns: remapList(v.dashboardBreakdowns),
         groupBy: remapId(v.groupBy ?? undefined) ?? undefined,
         boardColorByProp: remapId(v.boardColorByProp ?? undefined) ?? undefined,
+        boardLaneBy: remapId(v.boardLaneBy ?? undefined) ?? undefined, // wrathnote: P10
         galleryCoverProp: remapId(v.galleryCoverProp ?? undefined) ?? undefined,
         calendarDateProp: remapId(v.calendarDateProp ?? undefined) ?? undefined,
         calendarEndProp: remapId(v.calendarEndProp ?? undefined) ?? undefined,
