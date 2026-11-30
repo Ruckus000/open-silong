@@ -33,17 +33,18 @@ export async function readPageGrant(
     .unique();
 }
 
-/** Read authorization for a page. True when the viewer is the owner, a
- *  member of the page's workspace, OR holds ANY grant (viewer|editor).
+/** Read authorization for a page. True when the viewer is a member of the
+ *  page's workspace, the creator of a page that has no workspace, OR holds
+ *  ANY grant (viewer|editor).
  *  Never throws — mirrors `getById`'s null-on-deny contract. */
 export async function canReadPage(
   ctx: QueryCtx | MutationCtx,
   userId: Id<"users">,
   doc: Doc<"pages">,
 ): Promise<boolean> {
-  // Owner (covers legacy unstamped rows AND is a cheap fast-path for
-  // workspace-stamped rows, where the owner is always a member too).
-  if (doc.userId === userId) return true;
+  // wrathnote: creator access covers unstamped rows only. In a workspace the
+  // creator reads as a member, and stops when they leave it (P13)
+  if (!doc.workspaceId && doc.userId === userId) return true;
   if (doc.workspaceId) {
     const m = await ctx.db
       .query("workspaceMembers")
@@ -55,6 +56,28 @@ export async function canReadPage(
   }
   const grant = await readPageGrant(ctx, doc._id, userId);
   return !!grant;
+}
+
+/** Does the viewer pass the content-write rule below? Never throws. */
+// wrathnote: split out of requirePageWritable so comment moderation shares it (P13)
+export async function canWritePage(
+  ctx: QueryCtx | MutationCtx,
+  userId: Id<"users">,
+  doc: Doc<"pages">,
+): Promise<boolean> {
+  if (doc.workspaceId) {
+    const m = await ctx.db
+      .query("workspaceMembers")
+      .withIndex("by_user_workspace", (q) =>
+        q.eq("userId", userId).eq("workspaceId", doc.workspaceId!),
+      )
+      .unique();
+    if (m && m.role !== "viewer") return true;
+  } else if (doc.userId === userId) {
+    return true;
+  }
+  const grant = await readPageGrant(ctx, doc._id, userId);
+  return grant?.role === "editor";
 }
 
 /** Write gate for page CONTENT edits. Returns `{ userId, doc }` — a drop-in
@@ -74,21 +97,7 @@ export async function requirePageWritable(
   const doc = await ctx.db.get(pageId);
   if (!doc) throw new Error(NOT_FOUND);
 
-  if (doc.workspaceId) {
-    const m = await ctx.db
-      .query("workspaceMembers")
-      .withIndex("by_user_workspace", (q) =>
-        q.eq("userId", userId).eq("workspaceId", doc.workspaceId!),
-      )
-      .unique();
-    if (m && m.role !== "viewer") return { userId, doc };
-  } else if (doc.userId === userId) {
-    return { userId, doc };
-  }
-
-  const grant = await readPageGrant(ctx, pageId, userId);
-  if (grant && grant.role === "editor") return { userId, doc };
-
+  if (await canWritePage(ctx, userId, doc)) return { userId, doc };
   if (await canReadPage(ctx, userId, doc)) throw new Error(FORBIDDEN);
   throw new Error(NOT_FOUND);
 }

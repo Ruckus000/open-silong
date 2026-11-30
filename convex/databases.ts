@@ -1,23 +1,73 @@
-import { mutation, query } from "./_generated/server";
+import { mutation, query, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireAuth, requireWorkspaceAccess } from "./_shared/auth";
 import { rateLimit } from "./_shared/rateLimit";
-import { RATE_LIMITS } from "./_shared/limits";
-import { Id } from "./_generated/dataModel";
+import { COUNT_CAPS, RATE_LIMITS } from "./_shared/limits";
+import { Doc, Id } from "./_generated/dataModel";
 import {
-  getActiveWorkspaceMutation,
   readActiveWorkspace,
   databasesInActiveWorkspace,
   requireActiveWorkspaceWritable,
 } from "./_shared/workspace";
 import { uid } from "./_shared/uid";
 import {
+  buildSearchText,
   newPageBlockFields,
   insertPageBlocks,
   readPageBlocks,
 } from "./_shared/pageContent";
+import type { BlockLike } from "./_shared/blocks";
+import { reindexPageLinks } from "./_shared/links";
+
+// wrathnote: `rowIds` is client-writable (`update`), so an id in it proves
+// nothing. A row belongs to a database only if it names that database and sits
+// in the same workspace; with no workspace on either, same creator (P13).
+function isRowOf(row: Doc<"pages">, db: Doc<"databases">): boolean {
+  return (
+    row.rowOfDatabaseId === db._id &&
+    row.workspaceId === db.workspaceId &&
+    (!!row.workspaceId || row.userId === db.userId)
+  );
+}
+
+// wrathnote: the only fields a client may set; everything else in the payload
+// is dropped. Ownership, workspace, sharing and bookkeeping are the server's (P13)
+const PATCHABLE = [
+  "name", "icon", "properties", "rowIds", "views", "activeViewId", "templates",
+  "defaultTemplateId", "subItemsParentPropId", "uniqueIdCounter", "locked",
+] as const;
+const ROW_INIT = ["title", "icon", "cover", "favorite"] as const;
+
+function pick(src: unknown, keys: readonly string[]): Record<string, any> {
+  const from = (src && typeof src === "object" ? src : {}) as Record<string, unknown>;
+  return Object.fromEntries(
+    keys.filter((k) => Object.hasOwn(from, k) && from[k] !== undefined).map((k) => [k, from[k]]),
+  );
+}
+
+// wrathnote: blocks a client sends with a new row. Keeps block objects only, with
+// new ids, and drops database references this deployment does not know, which
+// would fail the insert halfway through an import (P13)
+function cleanBlocks(ctx: MutationCtx, raw: unknown): BlockLike[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((b) => b && typeof b === "object" && !Array.isArray(b))
+    .map((b) => {
+      const next: BlockLike = { ...b, id: uid() };
+      if (typeof b.databaseId !== "string" || !ctx.db.normalizeId("databases", b.databaseId)) {
+        delete next.databaseId;
+      }
+      if ("children" in b) next.children = cleanBlocks(ctx, b.children);
+      if ("columns" in b) {
+        next.columns = (Array.isArray(b.columns) ? b.columns : [])
+          .filter(Array.isArray)
+          .map((col: unknown) => cleanBlocks(ctx, col));
+      }
+      return next;
+    });
+}
 
 /** Owner-only full list. Includes `properties[]`, `views[]`,
  *  `rowIds[]`, `templates[]`. Acceptable to ship in full because
@@ -68,11 +118,7 @@ export const permanentlyDelete = mutation({
     );
     await Promise.all(
       rows
-        .filter((r): r is NonNullable<typeof r> => !!r && (
-          // Same workspace as the database, or legacy unstamped owned by db owner.
-          (r.workspaceId && r.workspaceId === db.workspaceId) ||
-          (!r.workspaceId && !db.workspaceId && r.userId === db.userId)
-        ))
+        .filter((r): r is NonNullable<typeof r> => !!r && isRowOf(r, db)) // wrathnote: P13
         .map((r) => ctx.db.delete(r._id)),
     );
     await ctx.db.delete(args.dbId as Id<"databases">);
@@ -124,17 +170,18 @@ export const create = mutation({
   },
 });
 
-/** Firehose patch — accepts any partial of the database doc. Frontend
- *  drives schema (properties / views / rowIds / templates) through
- *  this single mutation rather than 50+ thin ones. Server-side trust
- *  is full; client-side guard lives in
+/** Firehose patch — accepts any partial of the database's content fields
+ *  (`PATCHABLE`). Frontend drives schema (properties / views / rowIds /
+ *  templates) through this single mutation rather than 50+ thin ones.
+ *  Other fields are dropped; client-side guard lives in
  *  `frontend/shared/lib/store/mutationGuard.ts`. See
  *  `docs/api/databases.md` for the patch shape table. */
 export const update = mutation({
   args: { dbId: v.id("databases"), patch: v.any() },
   handler: async (ctx, args) => {
     await requireWorkspaceAccess(ctx, "databases", args.dbId as Id<"databases">, { write: true });
-    const patch: Record<string, unknown> = { ...args.patch, updatedAt: Date.now() };
+    // wrathnote: was a spread of the whole client patch (P13)
+    const patch: Record<string, unknown> = { ...pick(args.patch, PATCHABLE), updatedAt: Date.now() };
     // Recompute hasPublicForm whenever views[] changes so the by_has_public_form
     // index stays in sync — public form lookup (`convex/forms/public.ts`)
     // depends on this flag to skip a full-table scan.
@@ -178,30 +225,43 @@ export const addRow = mutation({
       seedRowProps[u.id] = u.prefix ? `${u.prefix}-${counter}` : String(counter);
     }
 
-    const init = { ...(args.init ?? {}) };
-    delete (init as any).rowProps;
+    const init = pick(args.init, ROW_INIT); // wrathnote: P13
+    // wrathnote: blocks sent by the JSON import used to land on the page doc,
+    // where nothing reads them. They are the row's body (P13)
+    const initBlocks = cleanBlocks(ctx, pick(args.init, ["blocks"]).blocks);
+    if (initBlocks.length > COUNT_CAPS.blocksPerPage) {
+      throw new Error(`Page exceeds block cap (${COUNT_CAPS.blocksPerPage})`);
+    }
 
-    const seedBlocks = tpl?.blocks?.length
-      ? tpl.blocks.map((b: any) => ({ ...b, id: uid() }))
-      : [{ id: uid(), type: "paragraph", text: "" }];
+    const seedBlocks = initBlocks.length
+      ? initBlocks
+      : tpl?.blocks?.length
+        ? tpl.blocks.map((b: any) => ({ ...b, id: uid() }))
+        : [{ id: uid(), type: "paragraph", text: "" }];
 
     const rowId = await ctx.db.insert("pages", {
       userId,
-      workspaceId: db.workspaceId ?? (await getActiveWorkspaceMutation(ctx, userId))._id,
+      // wrathnote: exactly the database's workspace. A row of an unstamped
+      // (creator-only) database must not land in the active one, which may be shared (P13)
+      workspaceId: db.workspaceId,
       parentId: null,
       title: "",
       icon: tpl?.icon ?? "lucide:FileText",
       cover: null,
-      ...newPageBlockFields(seedBlocks),
       favorite: false,
+      ...init, // wrathnote: whitelisted, and before the fields a client may not set (P13)
+      ...newPageBlockFields(seedBlocks),
       trashed: false,
       rowOfDatabaseId: args.dbId,
       rowProps: seedRowProps,
+      searchText: buildSearchText(init.title, seedBlocks), // wrathnote: P13
       createdAt: now,
       updatedAt: now,
-      ...init,
     });
     await insertPageBlocks(ctx, rowId, seedBlocks);
+    // wrathnote: index the body's tags and links, as pages.duplicate does (P13)
+    const fresh = await ctx.db.get(rowId);
+    if (fresh) await reindexPageLinks(ctx, fresh, seedBlocks);
     await ctx.db.patch(args.dbId as Id<"databases">, {
       rowIds: [...db.rowIds, rowId],
       uniqueIdCounter: counter,
@@ -254,7 +314,7 @@ export const duplicateWithRows = mutation({
     // (we don't have new ids yet for intra-db relations).
     for (const oldId of srcRowIds) {
       const page = await ctx.db.get(oldId as Id<"pages">);
-      if (!page) continue;
+      if (!page || !isRowOf(page, src)) continue; // wrathnote: P13
       const remappedRowProps: Record<string, unknown> = {};
       for (const [oldPropId, val] of Object.entries(page.rowProps ?? {})) {
         const newPropId = propIdMap.get(oldPropId);

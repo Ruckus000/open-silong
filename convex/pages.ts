@@ -21,7 +21,6 @@ import {
 import { CHAR_CAPS, COUNT_CAPS, RATE_LIMITS, SHARE_SLUG_RE } from "./_shared/limits";
 import { markdownToBlocks } from "./_shared/markdown";
 import {
-  getActiveWorkspaceMutation,
   readActiveWorkspace,
   pagesInActiveWorkspace,
   requireActiveWorkspaceWritable,
@@ -71,6 +70,9 @@ export async function collectDescendantIds(
             q.eq("userId", userId).eq("parentId", parentId))
       ).take(COUNT_CAPS.pagesPerWorkspaceScan);
       for (const child of children) {
+        // wrathnote: by_user_parent spans every workspace. An unstamped root
+        // owns unstamped children only (P13)
+        if (child.workspaceId !== workspaceId) continue;
         if (!visited.has(child._id)) {
           visited.add(child._id);
           out.push(child._id);
@@ -287,12 +289,9 @@ export const getById = query({
   handler: async (ctx, { id }) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return null;
-    let doc;
-    try {
-      doc = await ctx.db.get(id as Id<"pages">);
-    } catch {
-      return null;
-    }
+    // wrathnote: a bare `db.get` accepts an id of any table (P13)
+    const pageId = ctx.db.normalizeId("pages", id);
+    const doc = pageId && (await ctx.db.get(pageId));
     if (!doc) return null;
     // Membership-aware + grant-aware: the owner, any member of the page's
     // workspace, OR a viewer|editor page-grantee can read. Legacy unstamped
@@ -314,7 +313,8 @@ export const getById = query({
       parentId: doc.parentId,
       title: doc.title,
       icon: doc.icon,
-      cover: doc.cover,
+      // wrathnote: untyped for the client, as before `doc` was typed (P13)
+      cover: doc.cover as any,
       layouts: doc.layouts,
       favorite: doc.favorite,
       trashed: doc.trashed,
@@ -354,12 +354,24 @@ export const create = mutation({
     const userId = await requireAuth(ctx);
     await rateLimit(ctx, userId, RATE_LIMITS.pagesCreate);
     await rateLimit(ctx, userId, RATE_LIMITS.pagesCreateDay);
-    const active = await requireActiveWorkspaceWritable(ctx, userId);
+    // wrathnote: the hosts need their own check. The new page takes their
+    // workspace, none included, so they must agree; without one, the active (P13)
+    const hosts: { workspaceId?: Id<"workspaces"> }[] = [];
+    if (args.parentId) {
+      hosts.push((await requireWorkspaceAccess(ctx, "pages", args.parentId, { write: true })).doc);
+    }
+    if (args.rowOfDatabaseId) {
+      hosts.push((await requireWorkspaceAccess(ctx, "databases", args.rowOfDatabaseId, { write: true })).doc);
+    }
+    const workspaceId = hosts.length
+      ? hosts[0].workspaceId
+      : (await requireActiveWorkspaceWritable(ctx, userId))._id;
+    if (hosts.some((h) => h.workspaceId !== workspaceId)) throw new Error("Not found");
     const now = Date.now();
     const blocks = [emptyBlock()];
     const pageId = await ctx.db.insert("pages", {
       userId,
-      workspaceId: active._id,
+      workspaceId, // wrathnote: P13
       parentId: args.parentId as Id<"pages"> | null,
       title: args.title ?? "",
       titleKey: titleKeyFor(args.title ?? ""),
@@ -460,9 +472,14 @@ export const update = mutation({
       await requirePageWritable(ctx, newParentId);
       // Cycle guard: reparenting under own descendant detaches the subtree from
       // the root and makes every parentId walk loop.
-      const subtree = await collectDescendantIds(ctx, args.pageId as Id<"pages">, userId, page.workspaceId);
-      if (subtree.includes(newParentId)) {
-        throw new Error("A page cannot be moved under its own descendant");
+      // wrathnote: walks up from the target. The subtree walk stops where the
+      // workspace changes, so it can miss a descendant below such a page (P13)
+      const above = new Set<string>();
+      for (let up: Id<"pages"> | null = newParentId; up && !above.has(up); ) {
+        if (up === args.pageId) throw new Error("A page cannot be moved under its own descendant");
+        above.add(up);
+        const ancestor: Doc<"pages"> | null = await ctx.db.get(up);
+        up = ancestor?.parentId ?? null;
       }
     }
     const hasBlocks = "blocks" in args.patch;
@@ -599,10 +616,11 @@ export const duplicate = mutation({
     const cloned = structuredClone(srcBlocks) as BlockLike[];
     const blocks = regenAllBlockIds(cloned);
     const title = src.title ? `${src.title} (copy)` : "";
-    const active = await getActiveWorkspaceMutation(ctx, userId);
     const newPageId = await ctx.db.insert("pages", {
       userId,
-      workspaceId: src.workspaceId ?? active._id,
+      // wrathnote: exactly the source's. A copy of an unstamped (creator-only)
+      // page must not land in the active workspace, which may be shared (P13)
+      workspaceId: src.workspaceId,
       parentId: src.parentId,
       title,
       titleKey: titleKeyFor(title),
