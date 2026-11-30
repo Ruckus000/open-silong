@@ -12,6 +12,7 @@ import { getVisibleProps } from "../lib/visibility";
 import { QuickCreateDialog } from "../components/QuickCreateDialog";
 import type { PropertyValue } from "@/shared/types/domain";
 import { BoardColumn } from "./board/BoardColumn";
+import { BoardLanes } from "./board/BoardLanes";
 
 interface Props { db: Database; view: DatabaseViewConfig; rows: Page[]; onOpenRow: (id: string) => void }
 
@@ -86,6 +87,12 @@ export function BoardView({ db, view, rows, onOpenRow }: Props) {
         view toolbar.
       </div>
     );
+  }
+
+  // wrathnote: lane board (P10)
+  const laneProp = db.properties.find((p) => p.id === view.boardLaneBy && p.options && p.id !== groupProp.id);
+  if (laneProp) {
+    return <BoardLanes db={db} view={view} rows={rows} groupProp={groupProp} laneProp={laneProp} onOpenRow={onOpenRow} />;
   }
 
   const colorByProp = view.boardColorByProp
