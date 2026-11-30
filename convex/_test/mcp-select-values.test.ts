@@ -84,3 +84,53 @@ test("repair refuses another user's database", async () => {
   await expect(t.mutation(internal.mcp.internal.repairSelectRows, { userId: other.userId, dbId, offset: 0 }))
     .rejects.toThrow("Not found");
 });
+
+// wrathnote: P14. Same rule for dates: the app shows a date stored as text as "Empty".
+const DATED = { Task: { type: "title" }, Due: { type: "date" } };
+async function stored(t: ReturnType<typeof testCtx>, dbId: any, pageId: any) {
+  const [db, row] = await t.run(async (ctx) => [await ctx.db.get(dbId), await ctx.db.get(pageId)] as any[]);
+  return row.rowProps[db.properties.find((p: any) => p.name === "Due").id];
+}
+
+test("a date created over MCP is stored the way the app reads it", async () => {
+  const { t, call } = await setup();
+  const { dbId } = await call("databases_create", { name: "T", properties: DATED });
+  const { pageId } = await call("database_rows_create", { dbId, properties: { Task: "A", Due: "2026-05-20" } });
+  expect(await stored(t, dbId, pageId)).toEqual({ date: "2026-05-20" });
+});
+
+test("a date updated over MCP is stored that way too, and null clears it", async () => {
+  const { t, call } = await setup();
+  const { dbId } = await call("databases_create", { name: "T", properties: DATED });
+  const { pageId } = await call("database_rows_create", { dbId, properties: { Task: "A" } });
+  await call("database_rows_update", { pageId, properties: { Due: "2026-05-20T09:30" } });
+  expect(await stored(t, dbId, pageId)).toEqual({ date: "2026-05-20", time: "09:30" });
+  await call("database_rows_update", { pageId, properties: { Due: null } });
+  expect(await stored(t, dbId, pageId)).toBeNull();
+});
+
+test("an unreadable date is an error, and changes nothing", async () => {
+  const { t, call } = await setup();
+  const { dbId } = await call("databases_create", { name: "T", properties: DATED });
+  const { pageId } = await call("database_rows_create", { dbId, properties: { Task: "A", Due: "2026-05-20" } });
+  expect((await call("database_rows_update", { pageId, properties: { Task: "B", Due: "soon" } })).error).toMatch(/Due/);
+  expect(await stored(t, dbId, pageId)).toEqual({ date: "2026-05-20" });
+  expect((await call("databases_rows", { dbId })).rows[0].title).toBe("A");
+});
+
+test("databases_set_schema repairs dates stored as text, and only those", async () => {
+  const { t, userId, call } = await setup();
+  const { dbId } = await call("databases_create", { name: "T", properties: DATED });
+  const db = await t.run(async (ctx) => (await ctx.db.get(dbId)) as any);
+  const due = db.properties.find((p: any) => p.name === "Due").id;
+  const odd = { time: "09:30" }; // the app can store this; it is not ours to judge
+  const before = ["2026-05-20", "soon", "", null, { date: "2026-05-21", end: "2026-05-22" }, odd, { date: "2026-05-21", end: "" }];
+  const ids: any[] = [];
+  for (const v of before) {
+    ids.push(await t.mutation(internal.mcp.internal.createRow, { userId, dbId, title: "r", rowProps: { [due]: v } }));
+  }
+  expect((await call("databases_set_schema", { dbId, properties: DATED })).rowsRepaired).toBe(1);
+  expect((await call("databases_set_schema", { dbId, properties: DATED })).rowsRepaired).toBe(0);
+  const after = await Promise.all(ids.map((id) => stored(t, dbId, id)));
+  expect(after).toEqual([{ date: "2026-05-20" }, ...before.slice(1)]);
+});
