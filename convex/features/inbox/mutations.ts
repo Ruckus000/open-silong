@@ -3,7 +3,6 @@ import { v } from "convex/values";
 import { requireAuth } from "../../_shared/auth";
 import { rateLimit } from "../../_shared/rateLimit";
 import { CHAR_CAPS, RATE_LIMITS } from "../../_shared/limits";
-import { Id } from "../../_generated/dataModel";
 import { getActiveWorkspaceMutation } from "../../_shared/workspace";
 
 export const create = mutation({
@@ -51,9 +50,11 @@ export const markRead = mutation({
   args: { id: v.string() },
   handler: async (ctx, args) => {
     const userId = await requireAuth(ctx);
-    const note = await ctx.db.get(args.id as Id<"notifications">);
+    // wrathnote: a bare `db.get` accepts an id of any table (P13)
+    const id = ctx.db.normalizeId("notifications", args.id);
+    const note = id && (await ctx.db.get(id));
     if (!note || note.userId !== userId) return;
-    await ctx.db.patch(args.id as Id<"notifications">, { read: true });
+    await ctx.db.patch(note._id, { read: true });
   },
 });
 
@@ -73,8 +74,10 @@ export const remove = mutation({
   args: { id: v.string() },
   handler: async (ctx, args) => {
     const userId = await requireAuth(ctx);
-    const note = await ctx.db.get(args.id as Id<"notifications">);
+    // wrathnote: a bare `db.get` accepts an id of any table (P13)
+    const id = ctx.db.normalizeId("notifications", args.id);
+    const note = id && (await ctx.db.get(id));
     if (!note || note.userId !== userId) return;
-    await ctx.db.delete(args.id as Id<"notifications">);
+    await ctx.db.delete(note._id);
   },
 });

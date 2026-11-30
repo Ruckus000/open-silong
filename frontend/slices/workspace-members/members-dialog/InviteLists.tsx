@@ -15,7 +15,8 @@ export function PendingInvites({
   invites, onCopy, onRevoke,
 }: {
   invites: Invite[];
-  onCopy: (code: string) => void;
+  /** wrathnote: absent when the links no longer work (P13) */
+  onCopy?: (code: string) => void;
   onRevoke: (id: any) => void;
 }) {
   if (invites.length === 0) return null;
@@ -37,9 +38,11 @@ export function PendingInvites({
                 {inv.role} · created {formatRelTime(inv.createdAt)}
               </div>
             </div>
-            <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => onCopy(inv.code)} title="Copy link">
-              <Copy className="h-3.5 w-3.5" />
-            </Button>
+            {onCopy && (
+              <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => onCopy(inv.code)} title="Copy link">
+                <Copy className="h-3.5 w-3.5" />
+              </Button>
+            )}
             <Button
               size="sm" variant="ghost"
               className="h-7 w-7 p-0 text-destructive"

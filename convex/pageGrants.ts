@@ -16,7 +16,7 @@ import { requireWorkspaceAccess } from "./_shared/auth";
 import { COUNT_CAPS } from "./_shared/limits";
 
 /** Grant (or re-role) a page to an EXISTING user, resolved by email.
- *  Owner / workspace-writable member only. Upserts by (page, user): patches
+ *  Owner / workspace-writable member only, and never to themself. Upserts by (page, user): patches
  *  the role if a grant already exists, else inserts a fresh row. Throws when
  *  no account matches the email (no invite / provisioning in v1). */
 export const grant = mutation({
@@ -38,13 +38,18 @@ export const grant = mutation({
       .withIndex("email", (q) => q.eq("email", email))
       .first();
     if (!grantee) throw new Error("No account with that email");
+    // wrathnote: a member's own grant would outlive their membership or role (P13)
+    // Compared by email too: sign-in does not guarantee one account per email.
+    const own = (await ctx.db.get(granter))?.email?.trim().toLowerCase();
+    if (grantee._id === granter || own === email) throw new Error("You can't share a page with yourself");
 
     const existing = await ctx.db
       .query("pageGrants")
       .withIndex("by_page_user", (q) => q.eq("pageId", args.pageId).eq("userId", grantee._id))
       .unique();
     if (existing) {
-      await ctx.db.patch(existing._id, { role: args.role });
+      // wrathnote: the grant is the latest granter's. See grantCounts (P13)
+      await ctx.db.patch(existing._id, { role: args.role, grantedBy: granter });
       return { userId: grantee._id, role: args.role, updated: true };
     }
     await ctx.db.insert("pageGrants", {

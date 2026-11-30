@@ -59,7 +59,10 @@ Seeds a database with:
 
 ### `update({dbId, patch})`
 
-**`patch: v.any()`** — accepts any partial of the database doc.
+<!-- wrathnote: P13, fields are whitelisted -->
+**`patch: v.any()`** — accepts the content fields listed in `PATCHABLE`
+(`convex/databases.ts`); anything else (`userId`, `workspaceId`,
+`trashed`, …) is dropped. A field not listed there is never stored.
 This is the firehose — nearly every database mutation flows through
 here:
 
@@ -80,8 +83,8 @@ patches. Cost: a bug in client logic can corrupt schema. Mitigation:
 mutation guard in `frontend/shared/lib/store/mutationGuard.ts` runs
 sanity checks before sending.
 
-**Auth**: `requireOwned`. **Validation**: none server-side beyond
-auth. The client is fully trusted on schema shape.
+**Auth**: workspace write access. **Validation**: the field whitelist.
+The client is trusted on schema shape, not on ownership.
 
 ---
 
@@ -91,8 +94,10 @@ Inserts a new row page with:
 - `rowOfDatabaseId: dbId`
 - `rowProps`: merged from `templateId` (or `defaultTemplateId`) +
   `init.rowProps`
-- `blocks`: from template's body, ids regenerated; else one empty
-  paragraph
+- `title`, `icon`, `cover`, `favorite`: from `init` (the only other
+  fields read from it) <!-- wrathnote: P13 -->
+- `blocks`: from `init.blocks`; else the template's body, ids
+  regenerated; else one empty paragraph
 - Auto-bumps every `unique_id` property's counter and seeds the row
   with the next id (prefix-aware)
 
