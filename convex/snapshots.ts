@@ -87,7 +87,7 @@ export const create = mutation({
       .withIndex("by_user_page", (q) => q.eq("userId", userId).eq("pageId", args.pageId))
       .order("desc")
       // wrathnote: the creator's own only. MCP also files other members'
-      // pre-overwrite snapshots here; they must not evict the creator's (P11)
+      // pre-overwrite snapshots here; they must not evict the creator's (P12)
       .filter((q) => q.eq(q.field("authorId"), userId))
       .take(COUNT_CAPS.snapshotsPerPage + 10);
     if (recent.length > COUNT_CAPS.snapshotsPerPage) {

@@ -156,7 +156,7 @@ export const mcpHandler = httpAction(async (ctx, req) => {
   if (!body.tool) return err(400, "Missing `tool`");
   const params = body.params ?? {};
   const { userId, tokenId } = auth;
-  // wrathnote: which workspace a list/search covers; absent = active (P11)
+  // wrathnote: which workspace a list/search covers; absent = active (P12)
   const workspaceId = params.workspace_id === undefined || params.workspace_id === null || params.workspace_id === ""
     ? undefined
     : String(params.workspace_id);
@@ -171,13 +171,13 @@ export const mcpHandler = httpAction(async (ctx, req) => {
       case "nosion-search": {
         const { items, workspace } = await ctx.runQuery(internal.mcp.internal.searchPages, {
           userId,
-          workspaceId, // wrathnote: P11
+          workspaceId, // wrathnote: P12
           query: String(params.query ?? ""),
           limit: typeof params.limit === "number" ? params.limit : undefined,
         });
         return ok({
           object: "list",
-          workspace_id: workspace?.workspaceId ?? null, // wrathnote: P11
+          workspace_id: workspace?.workspaceId ?? null, // wrathnote: P12
           results: items.map(pageToNotionPage),
           has_more: false,
           next_cursor: null,
@@ -187,7 +187,7 @@ export const mcpHandler = httpAction(async (ctx, req) => {
       case "nosion-list-pages": {
         const res = await ctx.runQuery(internal.mcp.internal.listPages, {
           userId,
-          workspaceId, // wrathnote: P11
+          workspaceId, // wrathnote: P12
           cursor: typeof params.cursor === "number" ? params.cursor : undefined,
           pageSize: typeof params.page_size === "number" ? params.page_size : undefined,
           parentId: params.parent_id as string | null | undefined,
@@ -195,7 +195,7 @@ export const mcpHandler = httpAction(async (ctx, req) => {
         });
         return ok({
           object: "list",
-          workspace_id: res.workspace?.workspaceId ?? null, // wrathnote: P11
+          workspace_id: res.workspace?.workspaceId ?? null, // wrathnote: P12
           results: res.items.map(pageToNotionPage),
           has_more: res.nextCursor !== null,
           next_cursor: res.nextCursor,
@@ -204,10 +204,10 @@ export const mcpHandler = httpAction(async (ctx, req) => {
       }
 
       case "nosion-list-databases": {
-        const { items, workspace } = await ctx.runQuery(internal.mcp.internal.listDatabases, { userId, workspaceId }); // wrathnote: P11
+        const { items, workspace } = await ctx.runQuery(internal.mcp.internal.listDatabases, { userId, workspaceId }); // wrathnote: P12
         return ok({
           object: "list",
-          workspace_id: workspace?.workspaceId ?? null, // wrathnote: P11
+          workspace_id: workspace?.workspaceId ?? null, // wrathnote: P12
           results: items.map(databaseToNotionDatabase),
           has_more: false,
           next_cursor: null,
@@ -346,7 +346,7 @@ export const mcpHandler = httpAction(async (ctx, req) => {
       case "nosion-update-row": {
         const rowPageId = String(params.page_id ?? "");
         if (!rowPageId) return err(400, "Missing `page_id`");
-        const found = await ctx.runQuery(internal.mcp.internal.fetchRow, { userId, pageId: rowPageId }); // wrathnote: P11
+        const found = await ctx.runQuery(internal.mcp.internal.fetchRow, { userId, pageId: rowPageId }); // wrathnote: P12
         if (!found) return err(404, "Row not found");
         const { db } = found;
         const rowProps = mapNotionPropsToRaw(params.properties as Record<string, any> | undefined, db);
@@ -362,7 +362,7 @@ export const mcpHandler = httpAction(async (ctx, req) => {
     const msg = e instanceof Error ? e.message : "Unknown error";
     // Convex auth errors look like "Tidak ditemukan" / "Belum login"
     if (/Tidak ditemukan|not found/i.test(msg)) return err(404, msg);
-    if (/not authorized/i.test(msg)) return err(403, "Not authorized"); // wrathnote: a viewer's write (P11)
+    if (/not authorized/i.test(msg)) return err(403, "Not authorized"); // wrathnote: a viewer's write (P12)
     return err(500, msg.length > 200 ? msg.slice(0, 200) : msg);
   }
 });

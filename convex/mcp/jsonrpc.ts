@@ -96,7 +96,7 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
   additionalProperties: false,
 });
 
-// wrathnote: every list/search covers ONE workspace and names it (P11)
+// wrathnote: every list/search covers ONE workspace and names it (P12)
 const WORKSPACE_ARG = {
   workspaceId: { type: "string", description: "Workspace to look in, from workspaces_list. Default: the active workspace. Results never mix workspaces." },
 };
@@ -569,7 +569,7 @@ async function dispatchTool(
   // (Convex auth context is empty for MCP since auth is bearer-
   // resolved upstream in this file). Pass the bearer-resolved
   // userId through.
-  // wrathnote: which workspace a list/search covers; absent = active (P11)
+  // wrathnote: which workspace a list/search covers; absent = active (P12)
   const workspaceId = args.workspaceId === undefined || args.workspaceId === null || args.workspaceId === ""
     ? undefined
     : String(args.workspaceId);
@@ -583,7 +583,7 @@ async function dispatchTool(
       const rawLimit = args.limit;
       const limit = typeof rawLimit === "number" ? Math.min(Math.max(Math.floor(rawLimit), 1), 100) : 80;
       const rows = await ctx.runQuery(internal.mcp.internal.listPages, {
-        userId, pageSize: limit, cursor, workspaceId, // wrathnote: P11
+        userId, pageSize: limit, cursor, workspaceId, // wrathnote: P12
       });
       return textResult({
         pages: rows.items.map((p) => ({
@@ -596,17 +596,17 @@ async function dispatchTool(
         })),
         nextCursor: rows.nextCursor,
         total: rows.total,
-        workspace: rows.workspace, // wrathnote: P11
+        workspace: rows.workspace, // wrathnote: P12
       });
     }
     case "pages_search": {
       const q = String(args.query ?? "").slice(0, 200);
       if (!q) return errResult("query is required");
       const rows = await ctx.runQuery(internal.mcp.internal.searchPages, {
-        userId, query: q, limit: 20, workspaceId, // wrathnote: P11
+        userId, query: q, limit: 20, workspaceId, // wrathnote: P12
       });
       return textResult({
-        workspace: rows.workspace, // wrathnote: P11
+        workspace: rows.workspace, // wrathnote: P12
         results: rows.items.map((p) => ({
           pageId: p._id,
           title: p.title,
@@ -760,9 +760,9 @@ async function dispatchTool(
 
     // ── Database tools ─────────────────────────────────────────────
     case "databases_list": {
-      const rows = await ctx.runQuery(internal.mcp.internal.listDatabases, { userId, workspaceId }); // wrathnote: P11
+      const rows = await ctx.runQuery(internal.mcp.internal.listDatabases, { userId, workspaceId }); // wrathnote: P12
       return textResult({
-        workspace: rows.workspace, // wrathnote: P11
+        workspace: rows.workspace, // wrathnote: P12
         databases: rows.items.map((d) => ({
           dbId: d._id,
           name: d.name,
@@ -805,7 +805,7 @@ async function dispatchTool(
       // Need property id→name map so we can return rowProps keyed by NAME
       // (id is internal — the LLM has zero use for the uid).
       const db = await ctx.runQuery(internal.mcp.internal.fetchDatabase, { userId, dbId });
-      if (!db) return errResult("Database not found or unauthorized"); // wrathnote: not an empty board (P11)
+      if (!db) return errResult("Database not found or unauthorized"); // wrathnote: not an empty board (P12)
       const propById = new Map<string, PropLike>();
       for (const p of (db?.properties ?? []) as Array<PropLike & { id: string }>) {
         propById.set(p.id, p);
@@ -849,7 +849,7 @@ async function dispatchTool(
       if (!pageId) return errResult("pageId is required");
       try {
         const dbId = await ctx.runMutation(internal.mcp.internal.createDatabase, {
-          userId, name, icon, properties, hostPageId: pageId, // wrathnote: P11
+          userId, name, icon, properties, hostPageId: pageId, // wrathnote: P12
         });
         const r = await ctx.runMutation(internal.mcp.internal.embedDatabaseAs, {
           userId, pageId, dbId: String(dbId),
@@ -938,7 +938,7 @@ async function dispatchTool(
       try {
         // Need the parent db schema to map name→id.
         // wrathnote: row and database resolved together, so the row cannot
-        // borrow the schema of a database it does not belong to (P11)
+        // borrow the schema of a database it does not belong to (P12)
         const found = await ctx.runQuery(internal.mcp.internal.fetchRow, { userId, pageId });
         if (!found) return errResult("Not found, or not a database row");
         const { db } = found;
@@ -993,17 +993,17 @@ async function dispatchTool(
       const rawLimit = args.limit;
       const limit = typeof rawLimit === "number" && rawLimit > 0 ? Math.floor(rawLimit) : undefined;
       const includeTags = typeof args.includeTags === "boolean" ? args.includeTags : undefined;
-      const r = await ctx.runQuery(internal.mcp.internal.graphGlobal, { userId, limit, includeTags, workspaceId }); // wrathnote: P11
+      const r = await ctx.runQuery(internal.mcp.internal.graphGlobal, { userId, limit, includeTags, workspaceId }); // wrathnote: P12
       return textResult(r);
     }
     case "graph_tags": {
-      const r = await ctx.runQuery(internal.mcp.internal.graphTags, { userId, workspaceId }); // wrathnote: P11
+      const r = await ctx.runQuery(internal.mcp.internal.graphTags, { userId, workspaceId }); // wrathnote: P12
       return textResult(r);
     }
     case "graph_by_tag": {
       const tag = String(args.tag ?? "");
       if (!tag) return errResult("tag is required");
-      const r = await ctx.runQuery(internal.mcp.internal.graphByTag, { userId, tag, workspaceId }); // wrathnote: P11
+      const r = await ctx.runQuery(internal.mcp.internal.graphByTag, { userId, tag, workspaceId }); // wrathnote: P12
       return textResult(r);
     }
     case "graph_unlinked_mentions": {
@@ -1087,7 +1087,7 @@ async function dispatchTool(
     case "trash_list": {
       try {
         const limit = typeof args.limit === "number" ? args.limit : undefined;
-        return textResult(await ctx.runQuery(internal.mcp.internal.listTrash, { userId, limit, workspaceId })); // wrathnote: P11
+        return textResult(await ctx.runQuery(internal.mcp.internal.listTrash, { userId, limit, workspaceId })); // wrathnote: P12
       } catch (e) {
         return errResult(e instanceof Error ? e.message : "trash_list failed");
       }

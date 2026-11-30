@@ -1,4 +1,4 @@
-/** wrathnote: P11. The one authorization gate for the MCP surface.
+/** wrathnote: P12. The one authorization gate for the MCP surface.
  *
  *  Same rules as `requireWorkspaceAccess` in `_shared/auth.ts`, but `userId` is
  *  an argument: the Convex auth context is empty on the bearer-token path.

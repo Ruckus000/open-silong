@@ -211,7 +211,7 @@ Covered by `convex/_test/mcp-collab.test.ts`.
 
 ## Access and workspaces
 
-<!-- wrathnote: P11 -->
+<!-- wrathnote: P12 -->
 
 Access follows workspace membership, the same as the app (`convex/mcp/access.ts`):
 

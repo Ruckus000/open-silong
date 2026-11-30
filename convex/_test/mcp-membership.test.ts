@@ -1,5 +1,5 @@
 // @vitest-environment edge-runtime
-// wrathnote: P11, MCP authorizes by workspace membership, like the app.
+// wrathnote: P12, MCP authorizes by workspace membership, like the app.
 //
 // Everything goes through POST /mcp with a real token, and anything that
 // matters is asserted on what is STORED: a denied call that still wrote, or an
