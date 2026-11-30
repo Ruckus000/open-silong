@@ -298,6 +298,18 @@ export const updatePage = internalMutation({
   },
 });
 
+/** wrathnote: `start` and every page above it, whatever their workspace. Stops at
+ *  a loop, so an already corrupt chain cannot hang the caller (P12). */
+async function ancestorIds(ctx: MutationCtx, start: Id<"pages">): Promise<Set<string>> {
+  const seen = new Set<string>();
+  for (let id: Id<"pages"> | null = start; id && !seen.has(id);) {
+    seen.add(id);
+    const page: Doc<"pages"> | null = await ctx.db.get(id);
+    id = page?.parentId ?? null;
+  }
+  return seen;
+}
+
 export const movePage = internalMutation({
   args: { userId: v.id("users"), pageId: v.string(), parentId: v.union(v.string(), v.null()) },
   handler: async (ctx, args) => {
@@ -316,8 +328,9 @@ export const movePage = internalMutation({
       if ((target.workspaceId ?? null) !== (doc.workspaceId ?? null)) {
         throw new Error("Not found");
       }
-      const subtree = await collectDescendantIds(ctx, args.pageId as Id<"pages">, args.userId, doc.workspaceId);
-      if (subtree.includes(newParentId)) {
+      // wrathnote: walks up from the target, so a page of another workspace in
+      // between cannot hide the cycle from a scoped subtree walk (P12)
+      if ((await ancestorIds(ctx, newParentId)).has(args.pageId)) {
         throw new Error("A page cannot be moved under its own descendant");
       }
     }
@@ -1204,11 +1217,7 @@ export const structureUpsert = internalMutation({
 
     // wrathnote: access to the graft point was checked by stampFor above (P12)
     const rootParent = args.parentId ? (args.parentId as Id<"pages">) : null;
-    const above = new Set<string>();
-    for (let id = rootParent; id && !above.has(id);) {
-      above.add(id);
-      id = (await ctx.db.get(id))?.parentId ?? null;
-    }
+    const above = rootParent ? await ancestorIds(ctx, rootParent) : new Set<string>();
     await walk(args.nodes as StructureNode[], rootParent, 1, above);
 
     return { created, updated, total: visited, source };

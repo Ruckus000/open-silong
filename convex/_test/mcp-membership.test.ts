@@ -569,6 +569,18 @@ describe("unstamped rows stay creator-only", () => {
     expect(r.json.mentions).toEqual([]);
   });
 
+  test("pages_move refuses a cycle that passes through a page of another workspace", async () => {
+    const w = await world();
+    const [a, b, c] = [await legacyPage(w.t, w.owner.userId, "A"), w.privatePage, await legacyPage(w.t, w.owner.userId, "C")];
+    await w.t.run(async (ctx) => {
+      await ctx.db.patch(b, { parentId: a });
+      await ctx.db.patch(c, { parentId: b });
+    });
+    const before = await dump(w.t);
+    expect((await w.owner.call("pages_move", { pageId: a, parentId: c })).text).toMatch(/own descendant/);
+    expect(await dump(w.t)).toBe(before);
+  });
+
   test("structure_upsert under one never matches another user's unstamped page", async () => {
     const w = await world();
     const theirs = await legacyPage(w.t, w.owner.userId, PRIVATE);
@@ -715,7 +727,9 @@ describe("planted references, acted on by the owner's own token", () => {
 
   test("a shared page claiming to be a row of a private database is not updated with that schema", async () => {
     const w = await world();
-    const fake = await w.editor.asUser.mutation(api.pages.create, { parentId: null, title: "fake", rowOfDatabaseId: w.privateDb });
+    // Stored directly: the app may refuse to create one, but MCP must not rely on that.
+    const fake = await w.editor.asUser.mutation(api.pages.create, { parentId: null, title: "fake" });
+    await w.t.run((ctx) => ctx.db.patch(fake, { rowOfDatabaseId: w.privateDb, rowProps: {} }));
     const before = await dump(w.t);
     const r = await w.owner.call("database_rows_update", { pageId: fake, properties: { Status: "Done" } });
     expect(r.error, r.text).toBe(true);
