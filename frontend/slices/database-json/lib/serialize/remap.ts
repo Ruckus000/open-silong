@@ -60,6 +60,7 @@ export function remapViews(views: DatabaseViewConfig[], remap: RemapTables): Dat
       dashboardKPIs: fixList(v.dashboardKPIs),
       dashboardBreakdowns: fixList(v.dashboardBreakdowns),
       boardColorByProp: fix(v.boardColorByProp) ?? undefined,
+      boardLaneBy: fix(v.boardLaneBy) ?? undefined, // wrathnote: P10
       galleryCoverProp: fix(v.galleryCoverProp) ?? undefined,
       calendarDateProp: fix(v.calendarDateProp) ?? undefined,
       calendarEndProp: fix(v.calendarEndProp) ?? undefined,

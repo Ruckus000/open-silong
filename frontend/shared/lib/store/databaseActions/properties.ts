@@ -95,6 +95,7 @@ export function usePropertyActions({ databaseMap, mutUpdateDatabase, pushStructu
         dashboardBreakdowns: stripList(v.dashboardBreakdowns),
         groupBy: nullIfMatch(v.groupBy),
         boardColorByProp: nullIfMatch(v.boardColorByProp),
+        boardLaneBy: nullIfMatch(v.boardLaneBy), // wrathnote: P10
         galleryCoverProp: nullIfMatch(v.galleryCoverProp),
         calendarDateProp: nullIfMatch(v.calendarDateProp),
         calendarEndProp: nullIfMatch(v.calendarEndProp),

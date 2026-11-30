@@ -15,6 +15,15 @@ export function BoardOptions({ db, view }: ViewOptionsProps) {
             emptyLabel="No grouping (auto)"
           />
         </Row>
+        {/* wrathnote: lane board (P10) */}
+        <Row label="Lanes by" hint="One row of cards per value">
+          <PropPicker
+            value={view.boardLaneBy}
+            onPick={(id) => set({ boardLaneBy: id ?? undefined })}
+            props={db.properties.filter(p => isCategorical(p) && p.type !== "multi_select")}
+            allowEmpty emptyLabel="None"
+          />
+        </Row>
         <Toggle
           label="Hide empty groups"
           checked={!!view.boardHideEmptyGroups}
@@ -46,7 +55,6 @@ export function BoardOptions({ db, view }: ViewOptionsProps) {
             db={db}
             value={view.boardCardProps}
             onChange={(ids) => set({ boardCardProps: ids })}
-            filter={(p) => p.type !== "text"}
             max={6}
           />
         </Row>
