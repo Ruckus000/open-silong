@@ -22,6 +22,10 @@ export function slugifyWorkspaceName(name: string): string {
   return base || "workspace";
 }
 
+/** Is this someone's personal workspace? */
+// wrathnote: `!== false`, because rows from before the flag are personal (P13)
+export const isPersonalWorkspace = (ws: Doc<"workspaces">) => ws.isPersonal !== false;
+
 /** Append `-2`, `-3`, … until the slug is unused. Reads from `by_slug`. */
 async function uniqueSlug(ctx: QueryCtx | MutationCtx, base: string): Promise<string> {
   let candidate = base;

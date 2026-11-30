@@ -29,7 +29,7 @@ workspaces are user-created via `workspaces.create`.
 | `workspaces.setIcon({workspaceId, emoji})` | mutation | Owner-only |
 | `workspaces.setActive({workspaceId})`   | mutation | Switch viewer's active workspace |
 | `workspaces.remove({workspaceId})`      | mutation | Owner-only; refuses personal; resets active to personal |
-| `workspaces.leave({workspaceId})`       | mutation | Member-only; owner must delete instead |
+| `workspaces.leave({workspaceId})`       | mutation | Member-only; owner must delete instead. Drops the leaver's page grants in it. <!-- wrathnote: P13 --> |
 | `workspaces.ensureBootstrapped()`       | mutation | Idempotent first-load primer |
 | `workspaces.backfillMyWorkspaceId()`    | mutation | Stamp workspaceId on viewer's legacy entity rows |
 
@@ -105,7 +105,7 @@ clicks Accept. New `workspaceInvites` table indexed by `by_code` +
 
 | Function                                       | Kind     | Notes |
 |------------------------------------------------|----------|-------|
-| `invites.create({workspaceId, role})`          | mutation | Owner-only; returns `{id, code}`. Rate-limited 30/min. |
+| `invites.create({workspaceId, role})`          | mutation | Owner-only; returns `{id, code}`. Rate-limited 30/min. Refused for a personal workspace. <!-- wrathnote: P13 --> |
 | `invites.lookup({code})`                       | query    | Anonymous-readable; returns `{status, workspaceName?, workspaceEmoji?, role?}`. |
 | `invites.accept({code})`                       | mutation | Idempotent; adds membership, marks `acceptedAt`, switches active. |
 | `invites.revoke({inviteId})`                   | mutation | Owner-only; deletes pending invite. |

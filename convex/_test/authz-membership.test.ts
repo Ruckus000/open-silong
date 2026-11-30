@@ -5,7 +5,7 @@
 // the workspace, and a user who was never in it. Assertions read the stored
 // rows through `t.run`, not only the function results, so a handler that
 // throws after writing (or succeeds while writing too much) still fails.
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { COUNT_CAPS } from "../_shared/limits";
@@ -792,5 +792,245 @@ describe("cascades from an unstamped page stay among unstamped pages", () => {
   test("denied: another user cannot delete an unstamped page", async () => {
     await expect(owner.asUser.mutation(api.pages.permanentlyDelete, { pageId: root })).rejects.toThrow(/Not found/);
     expect(await page(root)).not.toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("inbox ids are notifications", () => {
+  const inbox = api["features/inbox/mutations"];
+  const notes = () => t.run((ctx) => ctx.db.query("notifications").collect());
+  const notify = (user: User) => user.asUser.mutation(inbox.create, { kind: "system", title: "n" });
+
+  test("ids of other tables delete and change nothing, for a member or a former one", async () => {
+    const pageId = await former.asUser.mutation(api.pages.create, { parentId: null, title: "Plan" });
+    const dbId = await former.asUser.mutation(api.databases.create, { name: "db" });
+    const commentId = await former.asUser.mutation(api["features/comments/mutations"].create, {
+      pageId, text: "hi", authorName: "a", authorIcon: "x",
+    });
+    const limitId = await t.run(async (ctx) =>
+      (await ctx.db.query("rateLimits").filter((q) => q.eq(q.field("userId"), former.userId)).first())!._id);
+    const usageId = await t.run((ctx) =>
+      ctx.db.insert("aiTokenUsage", { userId: former.userId, dayKey: 1, tokens: 9, updatedAt: 1 }));
+    const ids = [pageId, dbId, commentId, limitId, usageId] as string[];
+    const stored = () => t.run((ctx) => Promise.all(ids.map((id) => ctx.db.get(id as Id<"pages">))));
+    const before = await stored();
+
+    const attempt = async () => {
+      for (const id of ids) {
+        await former.asUser.mutation(inbox.remove, { id });
+        await former.asUser.mutation(inbox.markRead, { id });
+      }
+      await former.asUser.mutation(inbox.remove, { id: "nonsense" });
+      expect(await stored()).toEqual(before);
+    };
+    await attempt();
+    await leave(former);
+    await attempt();
+  });
+
+  test("allowed: one's own notification is read and deleted", async () => {
+    const id = await notify(editor);
+    await editor.asUser.mutation(inbox.markRead, { id });
+    expect(await notes()).toMatchObject([{ _id: id, read: true }]);
+    await editor.asUser.mutation(inbox.remove, { id });
+    expect(await notes()).toEqual([]);
+  });
+
+  test("denied: someone else's notification", async () => {
+    const id = await notify(editor);
+    await owner.asUser.mutation(inbox.markRead, { id });
+    await owner.asUser.mutation(inbox.remove, { id });
+    expect(await notes()).toMatchObject([{ _id: id, read: false }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("page grants do not carry a member past their membership", () => {
+  let pageId: Id<"pages">;
+  const grants = () => t.run((ctx) => ctx.db.query("pageGrants").collect());
+  const grant = (by: User, email: string, role: "viewer" | "editor" = "editor", id = pageId) =>
+    by.asUser.mutation(api.pageGrants.grant, { pageId: id, email, role });
+
+  beforeEach(async () => {
+    pageId = await owner.asUser.mutation(api.pages.create, { parentId: null, title: "Plan" });
+  });
+
+  test("nobody grants themself, however the email is written", async () => {
+    for (const email of ["former@example.com", "  Former@Example.COM "]) {
+      await expect(grant(former, email)).rejects.toThrow(/yourself/);
+    }
+    await expect(grant(owner, "owner@example.com")).rejects.toThrow(/yourself/);
+    expect(await grants()).toEqual([]);
+  });
+
+  test("a member cannot raise the role of a grant they hold", async () => {
+    await grant(owner, "former@example.com", "viewer");
+    await expect(grant(former, "former@example.com", "editor")).rejects.toThrow(/yourself/);
+    expect(await grants()).toMatchObject([{ userId: former.userId, role: "viewer" }]);
+  });
+
+  test("leaving drops the leaver's grants in that workspace, whoever made them", async () => {
+    await grant(editor, "former@example.com");
+    const second = await owner.asUser.mutation(api.pages.create, { parentId: null, title: "Second" });
+    await grant(owner, "former@example.com", "viewer", second);
+    await leave(former);
+    expect(await grants()).toEqual([]);
+    expect(await former.asUser.query(api.pages.getById, { id: pageId })).toBeNull();
+    expect(await former.asUser.query(api.pages.sharedWithMe, {})).toEqual([]);
+    await expect(former.asUser.mutation(api.pages.update, { pageId, patch: { title: "x" } })).rejects.toThrow(/Not found/);
+    expect((await page(pageId))!.title).toBe("Plan");
+  });
+
+  test("leaving keeps grants elsewhere, and other people's", async () => {
+    const home = await owner.asUser.mutation(api.workspaces.create, { name: "Other" });
+    const elsewhere = await insertPage(owner, { workspaceId: home });
+    const unstamped = await insertPage(owner);
+    await grant(owner, "former@example.com", "viewer", elsewhere);
+    await grant(owner, "former@example.com", "viewer", unstamped);
+    await grant(owner, "stranger@example.com", "viewer");
+    await leave(former);
+    expect((await grants()).map((g) => [g.pageId, g.userId])).toEqual([
+      [elsewhere, former.userId], [unstamped, former.userId], [pageId, stranger.userId],
+    ]);
+  });
+
+  test("leaving drops every grant, however many, and only there", async () => {
+    vi.useFakeTimers();
+    try {
+      const keep = await insertPage(owner);
+      const total = COUNT_CAPS.pageGrantsScan * 2 + 20;
+      await t.run(async (ctx) => {
+        for (let i = 0; i < total; i++) {
+          await ctx.db.insert("pageGrants", {
+            pageId: i % 2 ? pageId : keep, userId: former.userId, role: "editor", grantedBy: owner.userId, grantedAt: 1,
+          });
+        }
+      });
+      await leave(former);
+      // One call handles one batch; the rest follow on their own.
+      expect((await grants()).filter((g) => g.pageId === pageId).length).toBeGreaterThan(0);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect((await grants()).every((g) => g.pageId === keep)).toBe(true);
+      expect(await grants()).toHaveLength(total / 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  const oldSelfGrant = (id = pageId) =>
+    t.run((ctx) => ctx.db.insert("pageGrants", {
+      pageId: id, userId: former.userId, role: "editor", grantedBy: former.userId, grantedAt: 1,
+    }));
+
+  test("a self-grant made before the rule gives nothing, until someone else re-grants it", async () => {
+    await leave(former);
+    await oldSelfGrant();
+    expect(await former.asUser.query(api.pages.getById, { id: pageId })).toBeNull();
+    expect(await former.asUser.query(api.pages.sharedWithMe, {})).toEqual([]);
+    await expect(former.asUser.mutation(api.pages.update, { pageId, patch: { title: "x" } })).rejects.toThrow(/Not found/);
+
+    await grant(owner, "former@example.com", "viewer");
+    expect(await grants()).toMatchObject([{ role: "viewer", grantedBy: owner.userId }]);
+    expect((await former.asUser.query(api.pages.getById, { id: pageId }))?.title).toBe("Plan");
+    expect(await former.asUser.query(api.pages.sharedWithMe, {})).toHaveLength(1);
+  });
+
+  test("nobody grants a second account with their own email", async () => {
+    const twin = await seedUser(t, { email: "former@example.com" });
+    const { code } = await owner.asUser.mutation(api.invites.create, { workspaceId: shared, role: "editor" });
+    await twin.asUser.mutation(api.invites.accept, { code });
+    await expect(grant(twin, "former@example.com")).rejects.toThrow(/yourself/);
+    expect(await grants()).toEqual([]);
+  });
+
+  test("deleting a workspace ends every grant on its pages", async () => {
+    await grant(owner, "editor@example.com");
+    await grant(owner, "stranger@example.com", "viewer");
+    expect(await stranger.asUser.query(api.pages.sharedWithMe, {})).toHaveLength(1);
+    await owner.asUser.mutation(api.workspaces.remove, { workspaceId: shared });
+    for (const u of [editor, stranger]) {
+      expect(await u.asUser.query(api.pages.getById, { id: pageId })).toBeNull();
+      expect(await u.asUser.query(api.pages.sharedWithMe, {})).toEqual([]);
+      await expect(u.asUser.mutation(api.pages.update, { pageId, patch: { title: "x" } })).rejects.toThrow(/Not found/);
+    }
+    expect((await page(pageId))!.title).toBe("Plan");
+  });
+
+  test("a grant on an unstamped page works", async () => {
+    const legacy = await insertPage(owner, { title: "legacy" });
+    await grant(owner, "stranger@example.com", "viewer", legacy);
+    expect((await stranger.asUser.query(api.pages.getById, { id: legacy }))?.title).toBe("legacy");
+    expect(await stranger.asUser.query(api.pages.sharedWithMe, {})).toHaveLength(1);
+  });
+
+  test("allowed: a grant the owner makes after someone left works", async () => {
+    await leave(former);
+    await grant(owner, "former@example.com", "editor");
+    await former.asUser.mutation(api.pages.update, { pageId, patch: { title: "by grant" } });
+    expect((await page(pageId))!.title).toBe("by grant");
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("nobody is invited into a personal workspace", () => {
+  const invites = (workspaceId: Id<"workspaces">) =>
+    t.run((ctx) => ctx.db.query("workspaceInvites").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect());
+  const members = (workspaceId: Id<"workspaces">) =>
+    t.run((ctx) => ctx.db.query("workspaceMembers").withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId)).collect());
+  /** An invite minted before the rule existed. */
+  const oldInvite = (workspaceId: Id<"workspaces">) =>
+    t.run(async (ctx) => {
+      await ctx.db.insert("workspaceInvites", {
+        workspaceId, code: "old", role: "editor", invitedBy: owner.userId, createdAt: Date.now(),
+      });
+      return "old";
+    });
+
+  test("create is refused for the owner, and for a legacy row without the flag", async () => {
+    const create = () => owner.asUser.mutation(api.invites.create, { workspaceId: ownerHome, role: "viewer" });
+    await expect(create()).rejects.toThrow(/personal workspace/);
+    await t.run((ctx) => ctx.db.patch(ownerHome, { isPersonal: undefined }));
+    await expect(create()).rejects.toThrow(/personal workspace/);
+    expect(await invites(ownerHome)).toEqual([]);
+  });
+
+  test("create by a non-member does not reveal what kind of workspace it is", async () => {
+    await expect(stranger.asUser.mutation(api.invites.create, { workspaceId: ownerHome, role: "viewer" }))
+      .rejects.toThrow(/Not found/);
+  });
+
+  test("an invite minted earlier is dead: lookup and accept treat it as missing", async () => {
+    const code = await oldInvite(ownerHome);
+    expect(await t.query(api.invites.lookup, { code })).toEqual({ status: "missing" });
+    await expect(stranger.asUser.mutation(api.invites.accept, { code })).rejects.toThrow(/Invite not found/);
+    expect((await members(ownerHome)).map((x) => x.userId)).toEqual([owner.userId]);
+    expect((await invites(ownerHome))[0].acceptedAt).toBeUndefined();
+  });
+
+  test("a personal workspace cannot be deleted, with or without the flag", async () => {
+    const remove = () => owner.asUser.mutation(api.workspaces.remove, { workspaceId: ownerHome });
+    await expect(remove()).rejects.toThrow(/Personal workspace/);
+    await t.run((ctx) => ctx.db.patch(ownerHome, { isPersonal: undefined }));
+    await expect(remove()).rejects.toThrow(/Personal workspace/);
+    expect((await members(ownerHome)).map((x) => x.userId)).toEqual([owner.userId]);
+  });
+
+  test("an invite to a deleted workspace cannot be accepted", async () => {
+    const gone = await owner.asUser.mutation(api.workspaces.create, { name: "Gone" });
+    const { code } = await owner.asUser.mutation(api.invites.create, { workspaceId: gone, role: "editor" });
+    await owner.asUser.mutation(api.workspaces.remove, { workspaceId: gone });
+    await expect(stranger.asUser.mutation(api.invites.accept, { code })).rejects.toThrow(/Invite not found/);
+    expect(await members(gone)).toEqual([]);
+  });
+
+  test("allowed: a shared workspace still takes invites, and old ones can be revoked", async () => {
+    const { code } = await owner.asUser.mutation(api.invites.create, { workspaceId: shared, role: "viewer" });
+    expect(await t.query(api.invites.lookup, { code })).toMatchObject({ status: "ok", role: "viewer" });
+    await stranger.asUser.mutation(api.invites.accept, { code });
+    expect((await members(shared)).map((x) => x.userId)).toContain(stranger.userId);
+
+    await oldInvite(ownerHome);
+    await owner.asUser.mutation(api.invites.revoke, { inviteId: (await invites(ownerHome))[0]._id });
+    expect(await invites(ownerHome)).toEqual([]);
   });
 });

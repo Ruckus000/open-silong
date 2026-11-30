@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireAuth, requireOwned, requireWorkspaceAccess } from "./_shared/auth";
-import { canReadPage, requirePageWritable, deletePageGrantsForPage } from "./_shared/pageGrants";
+import { canReadPage, grantCounts, requirePageWritable, deletePageGrantsForPage } from "./_shared/pageGrants";
 import { rateLimit } from "./_shared/rateLimit";
 import { Id, Doc } from "./_generated/dataModel";
 import { buildSearchText } from "./features/search/lib";
@@ -250,6 +250,7 @@ export const sharedWithMe = query({
       const d = await ctx.db.get(g.pageId);
       if (!d || d.trashed) continue;
       if (seen.has(d._id)) continue;
+      if (!(await grantCounts(ctx, g, d))) continue; // wrathnote: P13
       seen.add(d._id);
       const meta = pageMetaOf(d);
       out.push({

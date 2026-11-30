@@ -67,6 +67,8 @@ export function MembersDialog({ open, onOpenChange, workspace }: Props) {
     if (ok !== undefined) toast.success("Invite revoked");
   }
 
+  // wrathnote: same rule as isPersonalWorkspace on the server (P13)
+  const personal = workspace.isPersonal !== false;
   const pendingInvites = invites.filter((i) => !i.acceptedAt && !i.expired);
   const usedInvites = invites.filter((i) => i.acceptedAt || i.expired);
 
@@ -76,22 +78,27 @@ export function MembersDialog({ open, onOpenChange, workspace }: Props) {
         <DialogHeader>
           <DialogTitle>Members of {workspace.name}</DialogTitle>
           <DialogDescription>
-            Anyone who joins via an invite link sees every page and database in this workspace.
+            {/* wrathnote: personal workspaces take no invites (P13) */}
+            {personal
+              ? "This is a personal workspace, so nobody can be invited. To work with others, create a new workspace."
+              : "Anyone who joins via an invite link sees every page and database in this workspace."}
           </DialogDescription>
         </DialogHeader>
 
         <MembersList members={members} />
 
-        <InviteCreator
-          draftRole={draftRole}
-          onRoleChange={setDraftRole}
-          pending={createOp.pending}
-          lastCode={lastCode}
-          onCreate={onCreate}
-          onCopy={copy}
-        />
+        {!personal && (
+          <InviteCreator
+            draftRole={draftRole}
+            onRoleChange={setDraftRole}
+            pending={createOp.pending}
+            lastCode={lastCode}
+            onCreate={onCreate}
+            onCopy={copy}
+          />
+        )}
 
-        <PendingInvites invites={pendingInvites} onCopy={copy} onRevoke={onRevoke} />
+        <PendingInvites invites={pendingInvites} onCopy={personal ? undefined : copy} onRevoke={onRevoke} />
         <InviteHistory invites={usedInvites} />
       </DialogContent>
     </Dialog>
