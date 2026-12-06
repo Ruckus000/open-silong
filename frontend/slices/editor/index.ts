@@ -10,6 +10,7 @@ export { RowPropertiesPanel } from "./RowPropertiesPanel";
 export {
   EditorComponentsProvider, useEditorComponents,
   type EditorComponentsRegistry, type EditorComponentsProviderProps,
+  type PasteInterceptor, // wrathnote: P15
 } from "./lib/componentsRegistry";
 
 // Hooks consumed by peer slices (databases row sheet/dialog/body).

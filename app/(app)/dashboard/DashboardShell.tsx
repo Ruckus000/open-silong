@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useConvexAuth } from "convex/react";
 import { Search } from "lucide-react";
 import { ErrorBoundary } from "@/shared/components/ErrorBoundary";
@@ -15,6 +15,7 @@ import { NotionAppProvider } from "@/slices/notion";
 import { useConvexNotionAdapter } from "@/slices/notion/adapter/convexAdapter";
 import { RouterProvider } from "@/shared/lib/router";
 import { WorkspaceIOProvider } from "@/slices/workspace-io";
+import { useWorkoutPaste } from "@/slices/workout-paste"; // wrathnote: P15
 import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/shared/ui/sidebar";
 import { Separator } from "@/shared/ui/separator";
 import { Button } from "@/shared/ui/button";
@@ -57,7 +58,10 @@ const MobileBottomNav = lazy(() =>
  *  resolving the historical bidirectional cycle. */
 function NotionAdapterMount({ children }: { children: ReactNode }) {
   const adapter = useConvexNotionAdapter();
-  return <NotionAppProvider adapter={adapter}>{children}</NotionAppProvider>;
+  // wrathnote: a pasted Hevy workout becomes a formatted session (P15)
+  const pasteInterceptor = useWorkoutPaste();
+  const components = useMemo(() => ({ pasteInterceptor }), [pasteInterceptor]);
+  return <NotionAppProvider adapter={adapter} components={components}>{children}</NotionAppProvider>;
 }
 
 function AuthGuard({ children }: { children: ReactNode }) {

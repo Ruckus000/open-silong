@@ -63,7 +63,7 @@ function BlockEditorBase({ pageId, block, index, total, focusByOffset, registerR
   // override via <NotionAppProvider components={{ DatabaseBlock }}>.
   // Phase 4 strip: the editor slice itself no longer imports the
   // databases slice — the registry IS the dep boundary.
-  const { DatabaseBlock } = useEditorComponents();
+  const { DatabaseBlock, pasteInterceptor } = useEditorComponents(); // wrathnote: P15
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState("");
   const [askOpen, setAskOpen] = useState(false);
@@ -128,7 +128,7 @@ function BlockEditorBase({ pageId, block, index, total, focusByOffset, registerR
     });
 
   const handlePaste = (e: React.ClipboardEvent<HTMLElement>) =>
-    handleMarkdownPaste(e, { pageId, block, insertBlocksAfter });
+    handleMarkdownPaste(e, { pageId, block, insertBlocksAfter, intercept: pasteInterceptor });
 
   const onSlashSelect = (type: BlockType) => {
     setSlashOpen(false);

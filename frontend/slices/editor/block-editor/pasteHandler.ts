@@ -2,6 +2,7 @@ import type { ClipboardEvent } from "react";
 import { toast } from "sonner";
 import type { Block } from "@/shared/types/domain";
 import { markdownToBlocks } from "@/shared/lib/markdown";
+import type { PasteInterceptor } from "../lib/componentsRegistry";
 
 interface Deps {
   pageId: string;
@@ -16,6 +17,8 @@ interface Deps {
     blocks: Block[];
     replaceAnchor?: boolean;
   }) => Promise<unknown>;
+  /** wrathnote: P15. From the editor registry; runs before markdown. */
+  intercept?: PasteInterceptor;
 }
 
 const MAX_PASTE_CHARS = 100_000;
@@ -60,7 +63,7 @@ export function detectMarkdown(text: string): boolean {
  *  slim listMeta projection without blocks, which would silently
  *  wipe the page if used for the splice client-side. */
 export function handleMarkdownPaste(e: ClipboardEvent<HTMLElement>, deps: Deps): boolean {
-  const { pageId, block, insertBlocksAfter } = deps;
+  const { pageId, block, insertBlocksAfter, intercept } = deps;
 
   // Never re-parse markdown inside a code block — code IS the value.
   if (block.type === "code") return false;
@@ -70,6 +73,17 @@ export function handleMarkdownPaste(e: ClipboardEvent<HTMLElement>, deps: Deps):
   const plain = cd.getData("text/plain") ?? "";
   if (!plain) return false;
 
+  const anchorEl = e.currentTarget as HTMLElement;
+  const anchorText = anchorEl?.innerText ?? block.text ?? "";
+  const anchorEmpty = anchorText.trim() === "";
+
+  // wrathnote: P15. A registered interceptor (e.g. a Hevy workout) goes first.
+  if (intercept?.({ pageId, block, text: plain, anchorEmpty })) {
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+
   if (!detectMarkdown(plain)) return false;
 
   const incoming = markdownToBlocks(plain);
@@ -77,9 +91,6 @@ export function handleMarkdownPaste(e: ClipboardEvent<HTMLElement>, deps: Deps):
 
   // Single-block paste mid-paragraph → inline insertText to keep
   // caret position; don't fire the splice mutation.
-  const anchorEl = e.currentTarget as HTMLElement;
-  const anchorText = anchorEl?.innerText ?? block.text ?? "";
-  const anchorEmpty = anchorText.trim() === "";
   if (incoming.length === 1 && !anchorEmpty) {
     e.preventDefault();
     e.stopPropagation();

@@ -70,6 +70,8 @@ import type * as features_traffic_queries from "../features/traffic/queries.js";
 import type * as features_traffic_tables from "../features/traffic/tables.js";
 import type * as features_unsplash_actions from "../features/unsplash/actions.js";
 import type * as features_wiki_mutations from "../features/wiki/mutations.js";
+import type * as features_workouts_fill from "../features/workouts/fill.js";
+import type * as features_workouts_mutations from "../features/workouts/mutations.js";
 import type * as feedback_mutations from "../feedback/mutations.js";
 import type * as feedback_queries from "../feedback/queries.js";
 import type * as forms_public from "../forms/public.js";
@@ -215,6 +217,8 @@ declare const fullApi: ApiFromModules<{
   "features/traffic/tables": typeof features_traffic_tables;
   "features/unsplash/actions": typeof features_unsplash_actions;
   "features/wiki/mutations": typeof features_wiki_mutations;
+  "features/workouts/fill": typeof features_workouts_fill;
+  "features/workouts/mutations": typeof features_workouts_mutations;
   "feedback/mutations": typeof feedback_mutations;
   "feedback/queries": typeof feedback_queries;
   "forms/public": typeof forms_public;
