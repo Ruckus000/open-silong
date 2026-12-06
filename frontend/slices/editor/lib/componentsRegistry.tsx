@@ -28,7 +28,19 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { Block, Database, Page, Property } from "@/shared/types/domain";
 
+/** wrathnote: P15. Sees a plain-text paste before the markdown path. Return
+ *  true to take it (the browser's paste is then cancelled), false to pass. */
+export type PasteInterceptor = (args: {
+  pageId: string;
+  block: Block;
+  text: string;
+  /** The block being pasted into has no text yet. */
+  anchorEmpty: boolean;
+}) => boolean;
+
 export interface EditorComponentsRegistry {
+  /** wrathnote: P15 */
+  pasteInterceptor?: PasteInterceptor;
   /** Inline / full-page database renderer. */
   DatabaseBlock?: ComponentType<{ pageId: string; block: Block }>;
   /** Per-row property cell (consumed by RowPropertiesPanel). */

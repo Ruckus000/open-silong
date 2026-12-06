@@ -50,7 +50,7 @@ import type { Block, Database, Page, Property } from "@/shared/types/domain";
 // ONLY via the dynamic import()s, cutting ~400KB off /library, /dashboard,
 // /inbox, /trash, /admin, /settings first-load. (Deep cross-slice import is
 // sanctioned by the componentsRegistry doc comment; runtime tree is identical.)
-import { EditorComponentsProvider } from "@/slices/editor/lib/componentsRegistry";
+import { EditorComponentsProvider, type PasteInterceptor } from "@/slices/editor/lib/componentsRegistry";
 import { DatabasesComponentsProvider } from "@/slices/databases/lib/componentsRegistry";
 
 // Lazy defaults: keep the editor (~9k LOC) and databases (~17k LOC) slices OUT
@@ -81,6 +81,8 @@ import type { NotionAdapter } from "./adapter/types";
 /** Per-slot component overrides — consumer can replace any bundled
  *  default (e.g. swap DatabaseBlock for a custom inline renderer). */
 export interface NotionAppComponents {
+  /** wrathnote: P15. Sees plain-text pastes before the editor's markdown path. */
+  pasteInterceptor?: PasteInterceptor;
   /** Inline / full-page database renderer (consumed by editor). */
   DatabaseBlock?: ComponentType<{ pageId: string; block: Block }>;
   /** Per-row property cell (consumed by editor's RowPropertiesPanel). */
@@ -121,8 +123,9 @@ export function NotionAppProvider({
     () => ({
       DatabaseBlock: components?.DatabaseBlock ?? DefaultDatabaseBlock,
       PropertyCell: components?.PropertyCell ?? DefaultPropertyCell,
+      pasteInterceptor: components?.pasteInterceptor, // wrathnote: P15
     }),
-    [components?.DatabaseBlock, components?.PropertyCell],
+    [components?.DatabaseBlock, components?.PropertyCell, components?.pasteInterceptor],
   );
   const databasesComponents = useMemo(
     () => ({
